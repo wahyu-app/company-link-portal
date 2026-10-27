@@ -97,6 +97,12 @@ Excel, or **Back to Home** replaces unsaved work. Choose **Save & Continue**,
 stop the pending action. Imported Excel documents still require an explicit Save.
 Opening or searching Load Documents does not replace the current form.
 
+Saved forms use browser IndexedDB so documentation photos are stored as binary
+data instead of filling the smaller Web Storage quota. Existing localStorage
+drafts are migrated automatically and removed from the old storage only after
+the IndexedDB copy is verified. Browsers without IndexedDB fall back to the
+legacy localStorage behavior.
+
 Refresh, tab close, and browser navigation use the browser's standard warning
 only while changes are unsaved. Returning fields to their saved values removes
 the warning. Browsers control this dialog and may not show it during forced

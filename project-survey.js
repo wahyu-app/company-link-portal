@@ -1,5 +1,8 @@
 const THEME_STORAGE_KEY = "linkPortalTheme";
 const SURVEY_STORAGE_KEY = "projectSurveyFormDraft";
+const SURVEY_DATABASE_NAME = "linkPortalProjectSurvey";
+const SURVEY_DATABASE_VERSION = 1;
+const SURVEY_DATABASE_STORE = "surveys";
 const GOOGLE_CLIENT_ID_STORAGE_KEY = "projectSurveyGoogleClientId";
 const GOOGLE_NOTIFY_TO_STORAGE_KEY = "projectSurveyGmailNotifyTo";
 const GOOGLE_SUBJECT_PREFIX_STORAGE_KEY = "projectSurveyGmailSubjectPrefix";
@@ -139,6 +142,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const themeToggleIcon = document.getElementById("themeToggleIcon");
   const themeColorMeta = document.getElementById("themeColorMeta");
   const surveyForm = document.getElementById("surveyForm");
+  const saveSurveyButton = document.getElementById("saveSurvey");
   const submitSurveyButton = document.getElementById("submitSurvey");
   const surveyToast = document.getElementById("surveyToast");
   const savedSurveyModal = document.getElementById("savedSurveyModal");
@@ -157,6 +161,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const loaderStartedAt = performance.now();
   let toastTimeoutId;
   let savedSurveySnapshot = "";
+  let savedSurveysCache = [];
+  let savedSurveysReady = Promise.resolve();
+  let surveyDatabasePromise;
+  let savedSurveyStorage = "localstorage";
+  let isSavingSurvey = false;
   let isSubmittingSurvey = false;
   let isImportingSurvey = false;
   let googleTokenClient;
@@ -722,18 +731,29 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function saveSurvey() {
+  async function saveSurvey() {
+    if (isSavingSurvey) return false;
+
     const data = syncStateFromForm({ format: true });
     if (!validateSurvey(data)) {
       return false;
     }
 
-    return saveSurveyLocally(data);
+    isSavingSurvey = true;
+    saveSurveyButton.setAttribute("aria-busy", "true");
+
+    try {
+      return await saveSurveyLocally(data);
+    } finally {
+      isSavingSurvey = false;
+      saveSurveyButton.removeAttribute("aria-busy");
+    }
   }
 
-  function saveSurveyLocally(data) {
+  async function saveSurveyLocally(data) {
     try {
-      const savedSurveys = readSavedSurveys();
+      await savedSurveysReady;
+      const savedSurveys = savedSurveysCache;
       const draftKey = savedSurveyKey(data);
       const existingDraft = draftKey
         ? savedSurveys.find((item) => savedSurveyKey(item.data) === draftKey)
@@ -750,9 +770,17 @@ document.addEventListener("DOMContentLoaded", () => {
         ]
         : [draft, ...savedSurveys];
 
-      writeSavedSurveys(nextSurveys);
+      if (savedSurveyStorage === "indexeddb") {
+        await putIndexedDbSurvey(draft);
+        removeLegacySavedSurveys();
+      } else {
+        writeLegacySavedSurveys(nextSurveys);
+      }
+
+      savedSurveysCache = nextSurveys;
       renderSavedSurveys(nextSurveys);
       markSurveySaved(data);
+      requestPersistentStorage();
       setStatus(
         existingDraft
           ? "Draft survey berhasil diperbarui."
@@ -760,8 +788,13 @@ document.addEventListener("DOMContentLoaded", () => {
         "success"
       );
       return true;
-    } catch {
-      setStatus("Draft survey belum bisa disimpan di browser ini.", "danger");
+    } catch (error) {
+      setStatus(
+        isStorageQuotaError(error)
+          ? "Penyimpanan browser penuh. Kosongkan ruang perangkat lalu coba lagi."
+          : "Draft survey belum bisa disimpan di browser ini.",
+        "danger"
+      );
       return false;
     }
   }
@@ -813,9 +846,10 @@ document.addEventListener("DOMContentLoaded", () => {
     return "Submit Gmail belum berhasil.";
   }
 
-  function loadSurvey() {
+  async function loadSurvey() {
     try {
-      const savedSurveys = readSavedSurveys();
+      await savedSurveysReady;
+      const savedSurveys = savedSurveysCache;
       renderSavedSurveys(savedSurveys);
       openSavedSurveyModal();
 
@@ -969,7 +1003,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return normalized;
   }
 
-  function readSavedSurveys() {
+  function readLegacySavedSurveys() {
     const savedSurvey = localStorage.getItem(SURVEY_STORAGE_KEY);
 
     if (!savedSurvey) {
@@ -998,8 +1032,291 @@ document.addEventListener("DOMContentLoaded", () => {
     ];
   }
 
-  function writeSavedSurveys(savedSurveys) {
+  function writeLegacySavedSurveys(savedSurveys) {
     localStorage.setItem(SURVEY_STORAGE_KEY, JSON.stringify(savedSurveys));
+  }
+
+  function removeLegacySavedSurveys() {
+    try {
+      localStorage.removeItem(SURVEY_STORAGE_KEY);
+    } catch (error) {
+      console.warn("Legacy survey storage could not be cleared", error);
+    }
+  }
+
+  function openSurveyDatabase() {
+    if (!globalThis.indexedDB) {
+      return Promise.reject(new Error("IndexedDB is unavailable."));
+    }
+
+    if (surveyDatabasePromise) return surveyDatabasePromise;
+
+    surveyDatabasePromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open(SURVEY_DATABASE_NAME, SURVEY_DATABASE_VERSION);
+
+      request.addEventListener("upgradeneeded", () => {
+        const database = request.result;
+        if (!database.objectStoreNames.contains(SURVEY_DATABASE_STORE)) {
+          database.createObjectStore(SURVEY_DATABASE_STORE, { keyPath: "id" });
+        }
+      });
+      request.addEventListener("success", () => {
+        const database = request.result;
+        database.addEventListener("versionchange", () => {
+          database.close();
+          surveyDatabasePromise = undefined;
+        });
+        resolve(database);
+      }, { once: true });
+      request.addEventListener("error", () => {
+        surveyDatabasePromise = undefined;
+        reject(request.error || new Error("IndexedDB could not be opened."));
+      }, { once: true });
+      request.addEventListener("blocked", () => {
+        surveyDatabasePromise = undefined;
+        reject(new Error("IndexedDB is blocked."));
+      }, { once: true });
+    });
+
+    return surveyDatabasePromise;
+  }
+
+  async function readIndexedDbSurveys() {
+    const database = await openSurveyDatabase();
+    const records = await new Promise((resolve, reject) => {
+      const transaction = database.transaction(SURVEY_DATABASE_STORE, "readonly");
+      const request = transaction.objectStore(SURVEY_DATABASE_STORE).getAll();
+      let operationError;
+
+      request.addEventListener("error", () => { operationError = request.error; }, { once: true });
+      transaction.addEventListener("complete", () => resolve(request.result || []), { once: true });
+      transaction.addEventListener("abort", () => reject(
+        operationError || transaction.error || new Error("IndexedDB read was aborted.")
+      ), { once: true });
+      transaction.addEventListener("error", () => {
+        operationError = operationError || transaction.error;
+      }, { once: true });
+    });
+    const surveys = await Promise.all(records.map(surveyDraftFromStorageRecord));
+
+    return sortSavedSurveys(dedupeSavedSurveys(surveys));
+  }
+
+  async function replaceIndexedDbSurveys(savedSurveys) {
+    const records = await Promise.all(savedSurveys.map(surveyDraftToStorageRecord));
+    const database = await openSurveyDatabase();
+
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(SURVEY_DATABASE_STORE, "readwrite");
+      const store = transaction.objectStore(SURVEY_DATABASE_STORE);
+      let operationError;
+
+      transaction.addEventListener("complete", resolve, { once: true });
+      transaction.addEventListener("abort", () => reject(
+        operationError || transaction.error || new Error("IndexedDB write was aborted.")
+      ), { once: true });
+      transaction.addEventListener("error", () => {
+        operationError = operationError || transaction.error;
+      }, { once: true });
+
+      try {
+        const clearRequest = store.clear();
+        clearRequest.addEventListener("error", () => { operationError = clearRequest.error; }, { once: true });
+        records.forEach((record) => {
+          const request = store.put(record);
+          request.addEventListener("error", () => { operationError = request.error; }, { once: true });
+        });
+      } catch (error) {
+        operationError = error;
+        try {
+          transaction.abort();
+        } catch {
+          reject(error);
+        }
+      }
+    });
+  }
+
+  async function putIndexedDbSurvey(draft) {
+    const record = await surveyDraftToStorageRecord(draft);
+    const database = await openSurveyDatabase();
+
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(SURVEY_DATABASE_STORE, "readwrite");
+      const store = transaction.objectStore(SURVEY_DATABASE_STORE);
+      let operationError;
+
+      transaction.addEventListener("complete", resolve, { once: true });
+      transaction.addEventListener("abort", () => reject(
+        operationError || transaction.error || new Error("IndexedDB write was aborted.")
+      ), { once: true });
+      transaction.addEventListener("error", () => {
+        operationError = operationError || transaction.error;
+      }, { once: true });
+
+      try {
+        const request = store.put(record);
+        request.addEventListener("error", () => { operationError = request.error; }, { once: true });
+      } catch (error) {
+        operationError = error;
+        try {
+          transaction.abort();
+        } catch {
+          reject(error);
+        }
+      }
+    });
+  }
+
+  async function deleteIndexedDbSurvey(draftId) {
+    const database = await openSurveyDatabase();
+
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction(SURVEY_DATABASE_STORE, "readwrite");
+      const request = transaction.objectStore(SURVEY_DATABASE_STORE).delete(draftId);
+      let operationError;
+
+      request.addEventListener("error", () => { operationError = request.error; }, { once: true });
+      transaction.addEventListener("complete", resolve, { once: true });
+      transaction.addEventListener("abort", () => reject(
+        operationError || transaction.error || new Error("IndexedDB delete was aborted.")
+      ), { once: true });
+      transaction.addEventListener("error", () => {
+        operationError = operationError || transaction.error;
+      }, { once: true });
+    });
+  }
+
+  async function surveyDraftToStorageRecord(draft) {
+    const data = cloneSurvey(draft.data);
+    data.documentation = await Promise.all((data.documentation || []).map(async (row) => ({
+      ...row,
+      photo: isDocumentationPhoto(row.photo) ? dataUrlToBlob(row.photo) : "",
+    })));
+
+    return {
+      id: draft.id,
+      savedAt: draft.savedAt,
+      data,
+    };
+  }
+
+  async function surveyDraftFromStorageRecord(record) {
+    const data = {
+      ...(record?.data && typeof record.data === "object" ? record.data : {}),
+    };
+    data.documentation = await Promise.all((Array.isArray(data.documentation)
+      ? data.documentation
+      : []).map(async (row) => ({
+      ...(row || {}),
+      photo: row?.photo instanceof Blob ? await blobToDataUrl(row.photo) : row?.photo || "",
+    })));
+
+    return {
+      id: record?.id || createDraftId(),
+      savedAt: record?.savedAt || "",
+      data: normalizeSurvey(data),
+    };
+  }
+
+  function dataUrlToBlob(dataUrl) {
+    const match = /^data:([^;,]+);base64,(.+)$/i.exec(dataUrl);
+    if (!match) throw new Error("Invalid photo data URL.");
+
+    return new Blob([base64ToUint8Array(match[2])], { type: match[1] });
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.addEventListener("load", () => resolve(String(reader.result || "")), { once: true });
+      reader.addEventListener("error", () => reject(
+        reader.error || new Error("Stored photo could not be read.")
+      ), { once: true });
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function sortSavedSurveys(savedSurveys) {
+    return savedSurveys.slice().sort((left, right) => {
+      const dateDifference = savedSurveyTimestamp(right) - savedSurveyTimestamp(left);
+      return dateDifference || String(left.id).localeCompare(String(right.id));
+    });
+  }
+
+  function savedSurveyTimestamp(draft) {
+    const timestamp = new Date(draft.savedAt || "").getTime();
+    return Number.isNaN(timestamp) ? 0 : timestamp;
+  }
+
+  function mergeSavedSurveys(indexedSurveys, legacySurveys) {
+    const seenIds = new Set();
+    const merged = sortSavedSurveys([...indexedSurveys, ...legacySurveys]).filter((draft) => {
+      if (seenIds.has(draft.id)) return false;
+      seenIds.add(draft.id);
+      return true;
+    });
+
+    return dedupeSavedSurveys(merged);
+  }
+
+  function savedSurveysMatch(left, right) {
+    const canonical = (savedSurveys) => savedSurveys
+      .map((draft) => ({
+        id: draft.id,
+        savedAt: draft.savedAt,
+        data: normalizeSurvey(draft.data),
+      }))
+      .sort((first, second) => String(first.id).localeCompare(String(second.id)));
+
+    return JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
+  }
+
+  async function initializeSavedSurveyStorage() {
+    let legacySurveys = [];
+    let indexedSurveys = [];
+
+    try {
+      legacySurveys = readLegacySavedSurveys();
+    } catch (error) {
+      console.warn("Legacy survey storage could not be read", error);
+    }
+
+    try {
+      indexedSurveys = await readIndexedDbSurveys();
+      const mergedSurveys = mergeSavedSurveys(indexedSurveys, legacySurveys);
+
+      if (legacySurveys.length) {
+        await replaceIndexedDbSurveys(mergedSurveys);
+        const verifiedSurveys = await readIndexedDbSurveys();
+        if (!savedSurveysMatch(verifiedSurveys, mergedSurveys)) {
+          throw new Error("Migrated survey data could not be verified.");
+        }
+        savedSurveysCache = verifiedSurveys;
+        removeLegacySavedSurveys();
+      } else {
+        savedSurveysCache = indexedSurveys;
+      }
+
+      savedSurveyStorage = "indexeddb";
+    } catch (error) {
+      console.warn("IndexedDB survey storage is unavailable", error);
+      savedSurveysCache = mergeSavedSurveys(indexedSurveys, legacySurveys);
+      savedSurveyStorage = "localstorage";
+    } finally {
+      renderSavedSurveys(savedSurveysCache);
+      surveyForm.dataset.storageReady = "true";
+    }
+  }
+
+  function requestPersistentStorage() {
+    if (!navigator.storage?.persist) return;
+    navigator.storage.persist().catch(() => {});
+  }
+
+  function isStorageQuotaError(error) {
+    return error?.name === "QuotaExceededError"
+      || /quota/i.test(String(error?.message || ""));
   }
 
   function dedupeSavedSurveys(savedSurveys) {
@@ -1037,7 +1354,7 @@ document.addEventListener("DOMContentLoaded", () => {
       .toLowerCase();
   }
 
-  function renderSavedSurveys(savedSurveys = readSavedSurveys(), query = savedSurveySearch.value) {
+  function renderSavedSurveys(savedSurveys = savedSurveysCache, query = savedSurveySearch.value) {
     const fragment = document.createDocumentFragment();
     const searchQuery = query.trim().toLowerCase();
 
@@ -1100,7 +1417,8 @@ document.addEventListener("DOMContentLoaded", () => {
   async function loadSavedSurvey(draftId) {
     if (!await confirmUnsavedChanges()) return;
     // Saving in the confirmation can update the very document being loaded.
-    const savedSurveys = readSavedSurveys();
+    await savedSurveysReady;
+    const savedSurveys = savedSurveysCache;
     const draft = savedSurveys.find((item) => item.id === draftId);
 
     if (!draft) {
@@ -1117,13 +1435,24 @@ document.addEventListener("DOMContentLoaded", () => {
     setStatus(`${savedSurveyTitle(draft)} berhasil dimuat.`, "success");
   }
 
-  function deleteSavedSurvey(draftId) {
-    const savedSurveys = readSavedSurveys();
-    const nextSurveys = savedSurveys.filter((draft) => draft.id !== draftId);
+  async function deleteSavedSurvey(draftId) {
+    try {
+      await savedSurveysReady;
+      const nextSurveys = savedSurveysCache.filter((draft) => draft.id !== draftId);
 
-    writeSavedSurveys(nextSurveys);
-    renderSavedSurveys(nextSurveys);
-    setStatus("Draft survey berhasil dihapus.", "success");
+      if (savedSurveyStorage === "indexeddb") {
+        await deleteIndexedDbSurvey(draftId);
+        removeLegacySavedSurveys();
+      } else {
+        writeLegacySavedSurveys(nextSurveys);
+      }
+
+      savedSurveysCache = nextSurveys;
+      renderSavedSurveys(nextSurveys);
+      setStatus("Draft survey berhasil dihapus.", "success");
+    } catch {
+      setStatus("Draft survey belum bisa dihapus dari browser ini.", "danger");
+    }
   }
 
   function savedSurveyTitle(draft) {
@@ -1354,7 +1683,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function openSavedSurveyModal() {
     savedSurveyModal.hidden = false;
     savedSurveySearch.value = "";
-    renderSavedSurveys();
+    renderSavedSurveys(savedSurveysCache);
     savedSurveyClose?.focus();
   }
 
@@ -3130,7 +3459,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  document.getElementById("saveSurvey").addEventListener("click", saveSurvey);
+  saveSurveyButton.addEventListener("click", saveSurvey);
   document.getElementById("submitSurvey").addEventListener("click", submitSurvey);
   document.getElementById("loadSurvey").addEventListener("click", loadSurvey);
   document.getElementById("resetSurvey").addEventListener("click", resetSurvey);
@@ -3168,7 +3497,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   savedSurveySearch.addEventListener("input", () => {
-    renderSavedSurveys(readSavedSurveys(), savedSurveySearch.value);
+    renderSavedSurveys(savedSurveysCache, savedSurveySearch.value);
   });
   savedSurveyClose.addEventListener("click", closeSavedSurveyModal);
   savedSurveyModal.addEventListener("click", (event) => {
@@ -3251,6 +3580,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   initializeForm();
+  savedSurveysReady = initializeSavedSurveyStorage();
   initializeMobileActionsDock();
 
   if (document.readyState === "complete") {

@@ -6,6 +6,8 @@ const { chromium } = require("playwright");
 const { root, fixture, exportFile } = require("./helpers/survey-fixtures.cjs");
 
 const storageKey = "projectSurveyFormDraft";
+const databaseName = "linkPortalProjectSurvey";
+const databaseStore = "surveys";
 const heicFixturePath = process.env.PROJECT_SURVEY_HEIC_FIXTURE
   || path.join(root, "tests/fixtures/project-survey-logo.heic");
 const firstDraft = { id: "first", savedAt: "2026-09-02T00:00:00Z", data: fixture() };
@@ -50,7 +52,7 @@ async function main() {
       buffer: Buffer.from(await file.arrayBuffer()),
     };
 
-    async function check(name, run, { mobile = false } = {}) {
+    async function check(name, run, { mobile = false, migrationFails = false } = {}) {
       const context = await browser.newContext({ viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
       try {
         // Block external services so these checks cannot authenticate or send email.
@@ -84,24 +86,100 @@ async function main() {
         await page.evaluate(({ key, drafts }) => localStorage.setItem(key, JSON.stringify(drafts)), {
           key: storageKey, drafts: [firstDraft, secondDraft],
         });
+        if (migrationFails) {
+          await page.addInitScript((storeName) => {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (...args) {
+              if (this.name === storeName) {
+                throw new DOMException("Migration write failed", "QuotaExceededError");
+              }
+              return put.apply(this, args);
+            };
+          }, databaseStore);
+        }
         await page.goto(origin + "/project-survey.html");
         await page.locator("#pageLoader").waitFor({ state: "detached" });
+        await page.waitForFunction(() => document.querySelector("#surveyForm")?.dataset.storageReady === "true");
 
         const dirty = async (expected) => assert.equal(await page.evaluate(() => window.unsavedListenerCount()), expected ? 1 : 0);
-        const saved = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey);
+        const saved = () => page.evaluate(async ({ name, storeName }) => {
+          const database = await new Promise((resolve, reject) => {
+            const request = indexedDB.open(name);
+            request.addEventListener("success", () => resolve(request.result), { once: true });
+            request.addEventListener("error", () => reject(request.error), { once: true });
+          });
+          const records = await new Promise((resolve, reject) => {
+            const transaction = database.transaction(storeName, "readonly");
+            const request = transaction.objectStore(storeName).getAll();
+            transaction.addEventListener("complete", () => resolve(request.result), { once: true });
+            transaction.addEventListener("abort", () => reject(transaction.error), { once: true });
+          });
+          database.close();
+          const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.addEventListener("load", () => resolve(reader.result), { once: true });
+            reader.addEventListener("error", () => reject(reader.error), { once: true });
+            reader.readAsDataURL(blob);
+          });
+          const hydrated = await Promise.all(records.map(async (record) => ({
+            ...record,
+            data: {
+              ...record.data,
+              documentation: await Promise.all((record.data.documentation || []).map(async (row) => ({
+                ...row,
+                photo: row.photo instanceof Blob ? await blobToDataUrl(row.photo) : row.photo,
+              }))),
+            },
+          })));
+
+          return hydrated.sort((left, right) => (
+            new Date(right.savedAt || 0).getTime() - new Date(left.savedAt || 0).getTime()
+            || String(left.id).localeCompare(String(right.id))
+          ));
+        }, { name: databaseName, storeName: databaseStore });
+        const save = async () => {
+          await page.locator("#saveSurvey").click();
+          await page.waitForFunction(() => !document.querySelector("#saveSurvey")?.hasAttribute("aria-busy"));
+        };
         const modal = page.locator("#unsavedSurveyModal");
         const choose = async (choice) => {
           await modal.waitFor({ state: "visible" });
           const selector = choice === "cancel" ? "#unsavedSurveyCancel" : `[data-unsaved-choice="${choice}"]`;
           await modal.locator(selector).click();
           await modal.waitFor({ state: "hidden" });
+          if (choice === "save") {
+            await page.waitForFunction(() => !document.querySelector("#saveSurvey")?.hasAttribute("aria-busy"));
+          }
         };
         const load = async (id = "first") => {
           await page.locator("#loadSurvey").click();
           await page.locator(`[data-load-saved="${id}"]`).click();
         };
         const waitForImport = () => page.waitForFunction(() => !document.querySelector("#importSurveyExcel").disabled);
-        await run({ page, dirty, saved, modal, choose, load, waitForImport, dialogs });
+        if (migrationFails) {
+          assert.equal(JSON.parse(await page.evaluate(
+            (key) => localStorage.getItem(key), storageKey
+          )).length, 2);
+        } else {
+          assert.equal(await page.evaluate((key) => localStorage.getItem(key), storageKey), null);
+          assert.equal((await saved()).length, 2);
+          assert.equal(await page.evaluate(async ({ name, storeName }) => {
+            const database = await new Promise((resolve, reject) => {
+              const request = indexedDB.open(name);
+              request.addEventListener("success", () => resolve(request.result), { once: true });
+              request.addEventListener("error", () => reject(request.error), { once: true });
+            });
+            const records = await new Promise((resolve, reject) => {
+              const transaction = database.transaction(storeName, "readonly");
+              const request = transaction.objectStore(storeName).getAll();
+              transaction.addEventListener("complete", () => resolve(request.result), { once: true });
+              transaction.addEventListener("abort", () => reject(transaction.error), { once: true });
+            });
+            database.close();
+            return records.some((record) => record.data.documentation?.some((row) => row.photo instanceof Blob));
+          }, { name: databaseName, storeName: databaseStore }), true);
+        }
+        await run({ page, dirty, saved, save, modal, choose, load, waitForImport, dialogs });
         assert.deepEqual(errors, []);
         console.log(`PASS: ${name}`);
       } finally {
@@ -109,7 +187,7 @@ async function main() {
       }
     }
 
-    await check("clean forms, reverted edits, all row types, and non-document controls", async ({ page, dirty, modal, load }) => {
+    await check("clean forms, reverted edits, all row types, and non-document controls", async ({ page, dirty, save, modal, load }) => {
       await dirty(false);
       await page.locator("#resetSurvey").click();
       assert(await modal.isHidden());
@@ -205,11 +283,11 @@ async function main() {
       await dirty(false);
       await page.locator('#pullRows [data-field="qty"]').fill("3.5");
       await dirty(true);
-      await page.locator("#saveSurvey").click();
+      await save();
       await dirty(false);
     });
 
-    await check("documentation camera and gallery choices persist photos", async ({ page, dirty, saved, load }) => {
+    await check("documentation camera and gallery choices persist photos", async ({ page, dirty, saved, save, load }) => {
       await load();
       const photoField = page.locator("#documentationRows .survey-photo-field").first();
       assert.equal(await photoField.locator("[data-photo-toggle]").count(), 0);
@@ -243,7 +321,7 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('#documentationRows [data-field="photo"]')
         ?.value.startsWith("data:image/jpeg;base64,"));
       await dirty(true);
-      await page.locator("#saveSurvey").click();
+      await save();
       await dirty(false);
       assert((await saved()).find((draft) => draft.id === "first")
         .data.documentation[0].photo.startsWith("data:image/jpeg;base64,"));
@@ -252,7 +330,7 @@ async function main() {
       assert(await photoField.locator('[data-photo-source="camera"]').isVisible());
       assert(await photoField.locator('[data-photo-source="gallery"]').isVisible());
       await dirty(true);
-      await page.locator("#saveSurvey").click();
+      await save();
       assert.match(await page.locator("#surveyToast").textContent(), /berhasil diperbarui/);
       await dirty(false);
 
@@ -270,6 +348,52 @@ async function main() {
         ?.value.startsWith("data:image/jpeg;base64,"));
       assert.equal(await photoField.locator(".survey-photo-preview img").count(), 1);
       await dirty(true);
+    });
+
+    await check("large photo drafts are stored outside the localStorage quota", async ({ page, save, load }) => {
+      await load();
+      for (let index = 1; index < 8; index += 1) {
+        await page.locator('[data-add-row="documentation"]').click();
+      }
+      await page.locator("#documentationRows").evaluate((rows) => {
+        const largePhoto = `data:image/jpeg;base64,${"A".repeat(1024 * 1024)}`;
+        rows.querySelectorAll('[data-field="photo"]').forEach((input) => { input.value = largePhoto; });
+        rows.querySelectorAll('[data-field="description"]').forEach((input, index) => {
+          input.value = `Photo ${index + 1}`;
+        });
+      });
+      await save();
+      assert.match(await page.locator("#surveyToast").textContent(), /berhasil diperbarui/);
+      assert.equal(await page.evaluate((key) => localStorage.getItem(key), storageKey), null);
+      assert.deepEqual(await page.evaluate(async ({ name, storeName }) => {
+        const database = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.addEventListener("success", () => resolve(request.result), { once: true });
+          request.addEventListener("error", () => reject(request.error), { once: true });
+        });
+        const record = await new Promise((resolve, reject) => {
+          const transaction = database.transaction(storeName, "readonly");
+          const request = transaction.objectStore(storeName).get("first");
+          transaction.addEventListener("complete", () => resolve(request.result), { once: true });
+          transaction.addEventListener("abort", () => reject(transaction.error), { once: true });
+        });
+        database.close();
+        return {
+          count: record.data.documentation.length,
+          bytes: record.data.documentation.reduce((total, row) => total + row.photo.size, 0),
+          allBlobs: record.data.documentation.every((row) => row.photo instanceof Blob),
+        };
+      }, { name: databaseName, storeName: databaseStore }), {
+        count: 8,
+        bytes: 6 * 1024 * 1024,
+        allBlobs: true,
+      });
+
+      await page.reload();
+      await page.locator("#pageLoader").waitFor({ state: "detached" });
+      await page.waitForFunction(() => document.querySelector("#surveyForm")?.dataset.storageReady === "true");
+      await load();
+      assert.equal(await page.locator('#documentationRows [data-field="photo"]').count(), 8);
     });
 
     await check("New: Cancel, keyboard focus, Discard, and Save & Continue", async ({ page, dirty, saved, modal, choose, load }) => {
@@ -325,18 +449,20 @@ async function main() {
       await page.locator('[data-remove-row="extras"]').last().click();
       await page.locator("#customerPic").fill("Unsaved PIC");
       const baseline = await saved();
-      await page.evaluate((key) => {
-        const setItem = Storage.prototype.setItem;
-        Storage.prototype.setItem = function (name, value) {
-          if (name === key) throw new DOMException("Quota exceeded", "QuotaExceededError");
-          return setItem.call(this, name, value);
+      await page.evaluate((storeName) => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.name === storeName) {
+            throw new DOMException("Quota exceeded", "QuotaExceededError");
+          }
+          return put.apply(this, args);
         };
-      }, storageKey);
+      }, databaseStore);
       await load("second");
       await choose("save");
       assert.equal(await page.locator("#customerPic").inputValue(), "Unsaved PIC");
       assert.equal(await page.locator("#projectName").inputValue(), fixture().projectName);
-      assert.match(await page.locator("#surveyToast").textContent(), /belum bisa disimpan/);
+      assert.match(await page.locator("#surveyToast").textContent(), /Penyimpanan browser penuh/);
       assert.deepEqual(await saved(), baseline);
       await dirty(true);
       await page.locator("#loadSurvey").click();
@@ -344,7 +470,7 @@ async function main() {
       await choose("save");
       await waitForImport();
       assert.equal(await page.locator("#customerPic").inputValue(), "Unsaved PIC");
-      assert.match(await page.locator("#surveyToast").textContent(), /belum bisa disimpan/);
+      assert.match(await page.locator("#surveyToast").textContent(), /Penyimpanan browser penuh/);
       assert.deepEqual(await saved(), baseline);
       await dirty(true);
     });
@@ -369,14 +495,48 @@ async function main() {
       await dirty(false);
     });
 
+    await check("failed IndexedDB migration keeps legacy drafts available", async ({ page, load }) => {
+      await load();
+      assert.equal(await page.locator("#customerName").inputValue(), fixture().customerName);
+      assert.equal(await page.locator("#projectName").inputValue(), fixture().projectName);
+      assert.equal(JSON.parse(await page.evaluate(
+        (key) => localStorage.getItem(key), storageKey
+      )).length, 2);
+    }, { migrationFails: true });
+
+    await check("deleted IndexedDB drafts stay deleted after reload", async ({ page, saved }) => {
+      await page.locator("#loadSurvey").click();
+      await page.locator('[data-delete-saved="second"]').click();
+      await page.locator('[data-delete-saved="second"]').waitFor({ state: "detached" });
+      assert.deepEqual((await saved()).map((draft) => draft.id), ["first"]);
+      assert.equal(await page.evaluate((key) => localStorage.getItem(key), storageKey), null);
+
+      await page.reload();
+      await page.locator("#pageLoader").waitFor({ state: "detached" });
+      await page.waitForFunction(() => document.querySelector("#surveyForm")?.dataset.storageReady === "true");
+      await page.locator("#loadSurvey").click();
+      assert.equal(await page.locator('[data-load-saved="second"]').count(), 0);
+      assert.equal(await page.locator('[data-load-saved="first"]').count(), 1);
+    });
+
     await check("legacy saved values and empty sections do not cause false warnings", async ({ page, dirty, load }) => {
-      await page.evaluate(({ key, draft }) => {
+      await page.evaluate(async ({ key, name, draft }) => {
         draft.data.pulls[0].qty = "0";
         draft.data.activeDevices = [];
         delete draft.data.remarks;
         delete draft.data.documentation;
+        await new Promise((resolve, reject) => {
+          const request = indexedDB.deleteDatabase(name);
+          request.addEventListener("success", resolve, { once: true });
+          request.addEventListener("error", () => reject(request.error), { once: true });
+          request.addEventListener("blocked", () => reject(new Error("Database deletion blocked")), { once: true });
+        });
         localStorage.setItem(key, JSON.stringify([draft]));
-      }, { key: storageKey, draft: firstDraft });
+      }, { key: storageKey, name: databaseName, draft: firstDraft });
+      await page.reload();
+      await page.locator("#pageLoader").waitFor({ state: "detached" });
+      await page.waitForFunction(() => document.querySelector("#surveyForm")?.dataset.storageReady === "true");
+      assert.equal(await page.evaluate((key) => localStorage.getItem(key), storageKey), null);
       await load();
       await dirty(false);
       await page.locator("#customerPic").fill("Changed");
@@ -385,7 +545,7 @@ async function main() {
       await dirty(false);
     });
 
-    await check("Excel import: Cancel, Discard, invalid file, same-file retry, Save & Continue, and unsaved draft", async ({ page, dirty, saved, modal, choose, load, waitForImport }) => {
+    await check("Excel import: Cancel, Discard, invalid file, same-file retry, Save & Continue, and unsaved draft", async ({ page, dirty, saved, save, modal, choose, load, waitForImport }) => {
       await load();
       await page.locator("#customerPic").fill("Before Import");
       await page.locator("#loadSurvey").click();
@@ -416,7 +576,7 @@ async function main() {
         await page.locator("#" + id).click();
         assert.match(await page.locator("#surveyToast").textContent(), /Simpan survey terlebih dahulu/);
       }
-      await page.locator("#saveSurvey").click();
+      await save();
       await dirty(false);
       const download = page.waitForEvent("download");
       await page.locator("#downloadExcel").click();
