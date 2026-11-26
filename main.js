@@ -43,6 +43,14 @@ document.addEventListener("DOMContentLoaded", () => {
       badge: "Frequently Used",
     },
     {
+      name: "Past Project Documentation Ayana Bali",
+      category: "Documentation",
+      description: "Dokumentasi dan gambar proyek lama Ayana Bali",
+      icon: "bi-file-earmark-text",
+      url: "https://ptperkomindahmurni.sharepoint.com/sites/INT-CABLINGPERKOM-Project-AyanaBali/Shared%20Documents/Forms/AllItems.aspx",
+      badge: "Frequently Used",
+    },
+    {
       name: "Project Quotation Progress",
       category: "Progress",
       description: "Update progress penawaran project cabling",
@@ -56,14 +64,6 @@ document.addEventListener("DOMContentLoaded", () => {
       description: "Update progress pekerjaan project Ayana Bali",
       icon: "bi-file-earmark-text",
       url: "https://docs.google.com/spreadsheets/d/1INY7dGlIusZRGX0RKLKqqjtIiH4rxtKUb-7Us-DbvaI/edit?gid=1533323113#gid=1533323113",
-      badge: "",
-    },
-    {
-      name: "Checklist Project Ballroom Ayana Bali",
-      category: "Progress",
-      description: "Checklist pekerjaan project Ballroom Ayana Bali",
-      icon: "bi-file-earmark-text",
-      url: "https://ptperkomindahmurni-my.sharepoint.com/:x:/g/personal/madeyudhi_putra_perkom_co_id/IQCzsRu4MhuLSIIDIFtm098zAZfdj-5KbRw5rkUfN4fv0w8?e=mClHv8",
       badge: "",
     },
     {
