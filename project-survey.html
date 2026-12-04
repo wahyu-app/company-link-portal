@@ -235,6 +235,20 @@
 
       </form>
 
+      <dialog class="survey-photo-viewer" id="surveyPhotoViewer" aria-labelledby="surveyPhotoViewerTitle">
+        <header class="survey-photo-viewer-header">
+          <h2 id="surveyPhotoViewerTitle">Foto dokumentasi</h2>
+          <button class="survey-modal-close" type="button" id="surveyPhotoViewerClose" aria-label="Tutup penampil foto"
+            title="Tutup" autofocus>
+            <i class="bi bi-x-lg" aria-hidden="true"></i>
+          </button>
+        </header>
+        <figure class="survey-photo-viewer-figure">
+          <div class="survey-photo-viewer-image" id="surveyPhotoViewerImage"></div>
+          <figcaption class="survey-photo-viewer-caption" id="surveyPhotoViewerCaption" tabindex="0" hidden></figcaption>
+        </figure>
+      </dialog>
+
       <div class="survey-modal" id="savedSurveyModal" role="dialog" aria-modal="true"
         aria-labelledby="savedSurveyTitle" hidden>
         <button class="survey-modal-backdrop" type="button" data-close-saved-modal aria-label="Tutup daftar form tersimpan"></button>

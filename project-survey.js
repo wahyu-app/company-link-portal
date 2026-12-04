@@ -145,6 +145,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const saveSurveyButton = document.getElementById("saveSurvey");
   const submitSurveyButton = document.getElementById("submitSurvey");
   const surveyToast = document.getElementById("surveyToast");
+  const surveyPhotoViewer = document.getElementById("surveyPhotoViewer");
+  const surveyPhotoViewerTitle = document.getElementById("surveyPhotoViewerTitle");
+  const surveyPhotoViewerClose = document.getElementById("surveyPhotoViewerClose");
+  const surveyPhotoViewerImage = document.getElementById("surveyPhotoViewerImage");
+  const surveyPhotoViewerCaption = document.getElementById("surveyPhotoViewerCaption");
   const savedSurveyModal = document.getElementById("savedSurveyModal");
   const savedSurveyClose = document.getElementById("savedSurveyClose");
   const savedSurveySearch = document.getElementById("savedSurveySearch");
@@ -168,6 +173,7 @@ document.addEventListener("DOMContentLoaded", () => {
   let isSavingSurvey = false;
   let isSubmittingSurvey = false;
   let isImportingSurvey = false;
+  let photoViewerOrigin = null;
   let googleTokenClient;
   let pendingUnsavedChoice = null;
   let beforeUnloadAttached = false;
@@ -311,10 +317,33 @@ document.addEventListener("DOMContentLoaded", () => {
     preview.className = "survey-photo-preview";
     preview.dataset.photoDropzone = "";
     if (value) {
+      const photoLabel = `Foto dokumentasi ${rowIndex + 1}`;
       const image = document.createElement("img");
       image.src = value;
-      image.alt = `Foto dokumentasi ${rowIndex + 1}`;
-      preview.appendChild(image);
+      if (typeof surveyPhotoViewer.showModal === "function") {
+        const viewButton = document.createElement("button");
+        viewButton.type = "button";
+        viewButton.className = "survey-photo-zoom";
+        viewButton.dataset.viewPhoto = "";
+        viewButton.setAttribute("aria-label", `Perbesar ${photoLabel.toLowerCase()}`);
+        viewButton.setAttribute("aria-haspopup", "dialog");
+        viewButton.title = "Perbesar foto";
+
+        const icon = document.createElement("i");
+        icon.className = "survey-photo-zoom-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.innerHTML = `
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+            <path d="M10 4H4v6M4 4l6 6M14 20h6v-6M20 20l-6-6" />
+          </svg>`;
+        image.alt = "";
+        viewButton.append(image, icon);
+        preview.appendChild(viewButton);
+      } else {
+        image.alt = photoLabel;
+        preview.appendChild(image);
+      }
     } else {
       preview.innerHTML = '<i class="bi bi-image" aria-hidden="true"></i><span>Belum ada foto</span><small class="survey-photo-drop-hint">Tarik foto ke area ini atau pilih dari tombol di atas</small>';
     }
@@ -339,6 +368,43 @@ document.addEventListener("DOMContentLoaded", () => {
     const galleryInput = photoFileInput("gallery", false, statusId);
     field.append(valueInput, preview, actions, cameraInput, galleryInput);
     return field;
+  }
+
+  function openDocumentationPhotoViewer(trigger) {
+    if (surveyPhotoViewer.open) return;
+
+    const row = trigger.closest(".survey-row");
+    const photo = row?.querySelector('[data-field="photo"]')?.value;
+    if (!isDocumentationPhoto(photo)) return;
+
+    const label = `Foto dokumentasi ${Number(row.dataset.rowIndex) + 1}`;
+    const caption = row.querySelector('[data-field="description"]').value.trim();
+    const image = document.createElement("img");
+    image.src = photo;
+    image.alt = label;
+    surveyPhotoViewerImage.replaceChildren(image);
+    surveyPhotoViewerTitle.textContent = label;
+    surveyPhotoViewerCaption.textContent = caption;
+    surveyPhotoViewerCaption.hidden = !caption;
+
+    photoViewerOrigin = { trigger, rowIndex: row.dataset.rowIndex, scrollTop: window.scrollY };
+    surveyPhotoViewer.showModal();
+    document.documentElement.classList.add("survey-photo-viewer-open");
+  }
+
+  function resetDocumentationPhotoViewer() {
+    if (!photoViewerOrigin || surveyPhotoViewer.open) return;
+    const { trigger, rowIndex, scrollTop } = photoViewerOrigin;
+    photoViewerOrigin = null;
+    surveyPhotoViewerImage.replaceChildren();
+    document.documentElement.classList.remove("survey-photo-viewer-open");
+
+    // An upload in another row can rerender the Documentation cards while the viewer is open.
+    const focusTarget = trigger.isConnected && !trigger.disabled ? trigger : sectionConfig.documentation.target
+      .querySelector(`[data-row-index="${rowIndex}"] [data-view-photo]:not(:disabled)`)
+      || document.querySelector('[data-add-row="documentation"]');
+    focusTarget?.focus({ preventScroll: true });
+    window.scrollTo(0, scrollTop);
   }
 
   function photoChoiceButton(source, icon, label, statusId) {
@@ -3372,7 +3438,12 @@ document.addEventListener("DOMContentLoaded", () => {
         ?.click();
       return;
     }
+    const viewButton = target?.closest("[data-view-photo]");
+    if (viewButton) openDocumentationPhotoViewer(viewButton);
   });
+
+  surveyPhotoViewerClose.addEventListener("click", () => surveyPhotoViewer.close());
+  surveyPhotoViewer.addEventListener("close", resetDocumentationPhotoViewer);
 
   sectionConfig.documentation.target.addEventListener("change", (event) => {
     const fileInput = event.target instanceof HTMLInputElement
