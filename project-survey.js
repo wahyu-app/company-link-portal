@@ -147,9 +147,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const surveyToast = document.getElementById("surveyToast");
   const surveyPhotoViewer = document.getElementById("surveyPhotoViewer");
   const surveyPhotoViewerTitle = document.getElementById("surveyPhotoViewerTitle");
+  const surveyPhotoViewerPosition = document.getElementById("surveyPhotoViewerPosition");
   const surveyPhotoViewerClose = document.getElementById("surveyPhotoViewerClose");
   const surveyPhotoViewerImage = document.getElementById("surveyPhotoViewerImage");
   const surveyPhotoViewerCaption = document.getElementById("surveyPhotoViewerCaption");
+  const surveyPhotoViewerPrevious = document.getElementById("surveyPhotoViewerPrevious");
+  const surveyPhotoViewerNext = document.getElementById("surveyPhotoViewerNext");
   const savedSurveyModal = document.getElementById("savedSurveyModal");
   const savedSurveyClose = document.getElementById("savedSurveyClose");
   const savedSurveySearch = document.getElementById("savedSurveySearch");
@@ -173,7 +176,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let isSavingSurvey = false;
   let isSubmittingSurvey = false;
   let isImportingSurvey = false;
-  let photoViewerOrigin = null;
+  let photoViewerSession = null;
+  let photoViewerSwipeStart = null;
   let googleTokenClient;
   let pendingUnsavedChoice = null;
   let beforeUnloadAttached = false;
@@ -373,29 +377,56 @@ document.addEventListener("DOMContentLoaded", () => {
   function openDocumentationPhotoViewer(trigger) {
     if (surveyPhotoViewer.open) return;
 
-    const row = trigger.closest(".survey-row");
-    const photo = row?.querySelector('[data-field="photo"]')?.value;
-    if (!isDocumentationPhoto(photo)) return;
+    const rowIndex = trigger.closest(".survey-row").dataset.rowIndex;
+    const photoRows = Array.from(sectionConfig.documentation.target.querySelectorAll("[data-view-photo]"),
+      (button) => button.closest(".survey-row").dataset.rowIndex);
+    const session = { trigger, rowIndex, scrollTop: window.scrollY, photoRows, image: document.createElement("img") };
+    if (!showDocumentationPhoto(session, photoRows.indexOf(rowIndex))) return;
 
-    const label = `Foto dokumentasi ${Number(row.dataset.rowIndex) + 1}`;
-    const caption = row.querySelector('[data-field="description"]').value.trim();
-    const image = document.createElement("img");
-    image.src = photo;
-    image.alt = label;
-    surveyPhotoViewerImage.replaceChildren(image);
-    surveyPhotoViewerTitle.textContent = label;
-    surveyPhotoViewerCaption.textContent = caption;
-    surveyPhotoViewerCaption.hidden = !caption;
-
-    photoViewerOrigin = { trigger, rowIndex: row.dataset.rowIndex, scrollTop: window.scrollY };
+    photoViewerSession = session;
+    surveyPhotoViewerImage.replaceChildren(session.image);
     surveyPhotoViewer.showModal();
     document.documentElement.classList.add("survey-photo-viewer-open");
   }
 
+  function showDocumentationPhoto(session, index) {
+    const rowIndex = session.photoRows[index];
+    if (rowIndex === undefined) return false;
+
+    const row = sectionConfig.documentation.target.querySelector(`[data-row-index="${rowIndex}"]`);
+    const photo = row?.querySelector('[data-field="photo"]')?.value;
+    if (!isDocumentationPhoto(photo)) return false;
+
+    const label = `Foto Dokumentasi ${Number(rowIndex) + 1}`;
+    const caption = row.querySelector('[data-field="description"]').value.trim();
+    const total = session.photoRows.length;
+
+    session.index = index;
+    session.image.src = photo;
+    session.image.alt = label;
+    surveyPhotoViewerTitle.textContent = label;
+    surveyPhotoViewerCaption.textContent = caption;
+    surveyPhotoViewerCaption.hidden = !caption;
+    surveyPhotoViewerCaption.scrollTop = 0;
+    surveyPhotoViewerPosition.hidden = total === 1;
+    surveyPhotoViewerPosition.textContent = total === 1 ? "" : `${index + 1} dari ${total}`;
+    surveyPhotoViewerPrevious.hidden = total === 1;
+    surveyPhotoViewerNext.hidden = total === 1;
+    surveyPhotoViewerPrevious.setAttribute("aria-disabled", String(index === 0));
+    surveyPhotoViewerNext.setAttribute("aria-disabled", String(index === total - 1));
+    return true;
+  }
+
+  function moveDocumentationPhoto(offset) {
+    if (!surveyPhotoViewer.open || !photoViewerSession) return;
+    showDocumentationPhoto(photoViewerSession, photoViewerSession.index + offset);
+  }
+
   function resetDocumentationPhotoViewer() {
-    if (!photoViewerOrigin || surveyPhotoViewer.open) return;
-    const { trigger, rowIndex, scrollTop } = photoViewerOrigin;
-    photoViewerOrigin = null;
+    if (!photoViewerSession || surveyPhotoViewer.open) return;
+    const { trigger, rowIndex, scrollTop } = photoViewerSession;
+    photoViewerSession = null;
+    photoViewerSwipeStart = null;
     surveyPhotoViewerImage.replaceChildren();
     document.documentElement.classList.remove("survey-photo-viewer-open");
 
@@ -3444,6 +3475,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
   surveyPhotoViewerClose.addEventListener("click", () => surveyPhotoViewer.close());
   surveyPhotoViewer.addEventListener("close", resetDocumentationPhotoViewer);
+  surveyPhotoViewerPrevious.addEventListener("click", () => moveDocumentationPhoto(-1));
+  surveyPhotoViewerNext.addEventListener("click", () => moveDocumentationPhoto(1));
+  surveyPhotoViewer.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    moveDocumentationPhoto(event.key === "ArrowLeft" ? -1 : 1);
+  });
+  surveyPhotoViewerImage.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch") return;
+    photoViewerSwipeStart = event.isPrimary ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+  });
+  surveyPhotoViewerImage.addEventListener("pointerup", (event) => {
+    if (photoViewerSwipeStart?.id !== event.pointerId) return;
+    const { x, y } = photoViewerSwipeStart;
+    photoViewerSwipeStart = null;
+    const dx = event.clientX - x;
+    const dy = event.clientY - y;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > 1.5 * Math.abs(dy)) {
+      moveDocumentationPhoto(dx < 0 ? 1 : -1);
+    }
+  });
+  surveyPhotoViewerImage.addEventListener("pointercancel", () => { photoViewerSwipeStart = null; });
 
   sectionConfig.documentation.target.addEventListener("change", (event) => {
     const fileInput = event.target instanceof HTMLInputElement

@@ -1333,7 +1333,13 @@ html.survey-photo-viewer-open {
   font-size: 15px;
 }
 
-.survey-photo-viewer-header .survey-modal-close {
+.survey-photo-viewer-position {
+  margin: 4px 0 0;
+  color: #b9b9b9;
+  font-size: 13px;
+}
+
+.survey-photo-viewer .survey-modal-close {
   width: 44px;
   height: 44px;
   flex-shrink: 0;
@@ -1342,7 +1348,7 @@ html.survey-photo-viewer-open {
   border-color: #373737;
 }
 
-.survey-photo-viewer-header .survey-modal-close:is(:hover, :focus-visible) {
+.survey-photo-viewer .survey-modal-close:is(:hover, :focus-visible) {
   background: #303030;
 }
 
@@ -1354,11 +1360,46 @@ html.survey-photo-viewer-open {
   margin: 0;
 }
 
+.survey-photo-viewer-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.survey-photo-viewer-image {
+  position: absolute;
+  inset: 0;
+  touch-action: pan-y pinch-zoom;
+}
+
 .survey-photo-viewer-image img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+.survey-photo-viewer-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.survey-photo-viewer-previous {
+  inset-inline-start: 0;
+}
+
+.survey-photo-viewer-next {
+  inset-inline-end: 0;
+}
+
+.survey-photo-viewer-arrow[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.survey-photo-viewer-arrow[hidden] {
+  display: none;
 }
 
 .survey-photo-viewer-caption {

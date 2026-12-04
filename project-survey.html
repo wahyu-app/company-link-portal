@@ -237,14 +237,27 @@
 
       <dialog class="survey-photo-viewer" id="surveyPhotoViewer" aria-labelledby="surveyPhotoViewerTitle">
         <header class="survey-photo-viewer-header">
-          <h2 id="surveyPhotoViewerTitle">Foto dokumentasi</h2>
+          <div>
+            <h2 id="surveyPhotoViewerTitle">Foto Dokumentasi</h2>
+            <p class="survey-photo-viewer-position" id="surveyPhotoViewerPosition" role="status" hidden></p>
+          </div>
           <button class="survey-modal-close" type="button" id="surveyPhotoViewerClose" aria-label="Tutup penampil foto"
             title="Tutup" autofocus>
             <i class="bi bi-x-lg" aria-hidden="true"></i>
           </button>
         </header>
         <figure class="survey-photo-viewer-figure">
-          <div class="survey-photo-viewer-image" id="surveyPhotoViewerImage"></div>
+          <div class="survey-photo-viewer-stage">
+            <div class="survey-photo-viewer-image" id="surveyPhotoViewerImage"></div>
+            <button class="survey-modal-close survey-photo-viewer-arrow survey-photo-viewer-previous" type="button" id="surveyPhotoViewerPrevious"
+              aria-label="Foto sebelumnya" title="Foto sebelumnya" hidden>
+              <i class="bi bi-chevron-left" aria-hidden="true"></i>
+            </button>
+            <button class="survey-modal-close survey-photo-viewer-arrow survey-photo-viewer-next" type="button" id="surveyPhotoViewerNext"
+              aria-label="Foto berikutnya" title="Foto berikutnya" hidden>
+              <i class="bi bi-chevron-right" aria-hidden="true"></i>
+            </button>
+          </div>
           <figcaption class="survey-photo-viewer-caption" id="surveyPhotoViewerCaption" tabindex="0" hidden></figcaption>
         </figure>
       </dialog>
