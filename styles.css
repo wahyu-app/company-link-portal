@@ -787,6 +787,13 @@ body.survey-page {
   overflow-x: hidden;
 }
 
+@media (any-pointer: coarse) {
+  body.survey-page,
+  .survey-photo-viewer {
+    touch-action: manipulation;
+  }
+}
+
 .survey-card,
 .survey-actions,
 .survey-saved-panel {
