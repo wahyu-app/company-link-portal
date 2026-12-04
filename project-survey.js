@@ -225,7 +225,7 @@ document.addEventListener("DOMContentLoaded", () => {
     Object.keys(sectionConfig).forEach(renderSection);
   }
 
-  function initializeMobileActionsDock() {
+  function initializeSurveyActionsDock() {
     if (!surveyActions || !surveyActionsSlot || !("IntersectionObserver" in window)) return;
 
     const observer = new IntersectionObserver(([entry]) => {
@@ -3581,7 +3581,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initializeForm();
   savedSurveysReady = initializeSavedSurveyStorage();
-  initializeMobileActionsDock();
+  initializeSurveyActionsDock();
 
   if (document.readyState === "complete") {
     hidePageLoader();
