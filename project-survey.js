@@ -1,5 +1,6 @@
 const THEME_STORAGE_KEY = "linkPortalTheme";
 const SURVEY_STORAGE_KEY = "projectSurveyFormDraft";
+const SURVEY_DESCRIPTION_SUGGESTIONS_KEY = "projectSurveyDescriptionSuggestions";
 const SURVEY_DATABASE_NAME = "linkPortalProjectSurvey";
 const SURVEY_DATABASE_VERSION = 1;
 const SURVEY_DATABASE_STORE = "surveys";
@@ -63,6 +64,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "Power",
   ];
   const unitOptions = ["pcs", "unit", "lot", "mtr", "kg", "btg", "roll", "pack", "node", "core"];
+  const catalogUnitOptions = [...unitOptions, "set"];
   const pullUnitOptions = ["mtr", "node"];
   const uppercaseTextTokens = new Set([
     "ap",
@@ -78,6 +80,14 @@ document.addEventListener("DOMContentLoaded", () => {
     "vlan",
     "wan",
   ]);
+
+  const descriptionCatalog = new Map((globalThis.PROJECT_SURVEY_PRODUCT_CATALOG || []).map(([name, unit]) => {
+    const description = normalizeTextValue(name);
+    return [description.toLowerCase(), { description, unit }];
+  }));
+  const descriptionDatalist = document.getElementById("surveyItemDescriptions");
+  let descriptionSuggestions = new Map();
+  const editedDescriptionInputs = new WeakSet();
 
   const defaultSurvey = {
     surveyDate: "",
@@ -107,11 +117,11 @@ document.addEventListener("DOMContentLoaded", () => {
     },
     activeDevices: {
       target: document.getElementById("activeDeviceRows"),
-      columns: itemColumns(),
+      columns: itemColumns(descriptionDatalist.id),
     },
     materials: {
       target: document.getElementById("materialRows"),
-      columns: itemColumns(),
+      columns: itemColumns(descriptionDatalist.id),
     },
     extras: {
       target: document.getElementById("extraRows"),
@@ -183,11 +193,11 @@ document.addEventListener("DOMContentLoaded", () => {
   let beforeUnloadAttached = false;
   let skipNextUnloadWarning = false;
 
-  function itemColumns() {
+  function itemColumns(descriptionListId) {
     return [
-      { key: "description", label: "Deskripsi", input: "text" },
+      { key: "description", label: "Deskripsi", input: "text", listId: descriptionListId },
       { key: "qty", label: "Qty", input: "number" },
-      { key: "unit", label: "Satuan", input: "select", options: unitOptions },
+      { key: "unit", label: "Satuan", input: "select", options: descriptionListId ? catalogUnitOptions : unitOptions },
       { key: "note", label: "Catatan", input: "text" },
     ];
   }
@@ -615,8 +625,74 @@ document.addEventListener("DOMContentLoaded", () => {
     input.type = column.input;
     input.inputMode = column.input === "number" ? "decimal" : "text";
     input.min = column.input === "number" ? "0" : "";
+    if (column.listId) input.setAttribute("list", column.listId);
 
     return input;
+  }
+
+  function readLocalDescriptionSuggestions() {
+    try {
+      return JSON.parse(localStorage.getItem(SURVEY_DESCRIPTION_SUGGESTIONS_KEY)) || [];
+    } catch {
+      return [];
+    }
+  }
+
+  function localDescriptionRows(stored) {
+    if (Array.isArray(stored)) return stored;
+    // Older suggestions had separate lists. On collisions Material takes precedence.
+    const devices = Array.isArray(stored.activeDevices) ? stored.activeDevices : [];
+    const materials = Array.isArray(stored.materials) ? stored.materials : [];
+    return [...devices, ...materials];
+  }
+
+  function customDescriptionSuggestions(rows) {
+    const suggestions = new Map();
+    for (const row of rows) {
+      if (typeof row?.description !== "string" || !catalogUnitOptions.includes(row.unit)) continue;
+      const description = normalizeTextValue(row.description);
+      const key = description.toLowerCase();
+      if (key && !descriptionCatalog.has(key)) suggestions.set(key, { description, unit: row.unit });
+    }
+    return suggestions;
+  }
+
+  function renderDescriptionSuggestions(stored = readLocalDescriptionSuggestions()) {
+    descriptionSuggestions = new Map([...descriptionCatalog, ...customDescriptionSuggestions(localDescriptionRows(stored))]);
+    const options = document.createDocumentFragment();
+    for (const { description } of descriptionSuggestions.values()) {
+      options.append(new Option(description, description));
+    }
+    descriptionDatalist.replaceChildren(options);
+  }
+
+  function rememberDescriptionSuggestions(data) {
+    try {
+      const stored = readLocalDescriptionSuggestions();
+      const rows = [...localDescriptionRows(stored), ...data.activeDevices, ...data.materials];
+      const next = Array.from(customDescriptionSuggestions(rows).values());
+
+      const serialized = JSON.stringify(next);
+      if (serialized === JSON.stringify(stored)) return;
+      localStorage.setItem(SURVEY_DESCRIPTION_SUGGESTIONS_KEY, serialized);
+      renderDescriptionSuggestions(next);
+    } catch (error) {
+      // Suggestions are optional and must not make a successful draft save fail.
+      console.warn("Survey description suggestions could not be saved", error);
+    }
+  }
+
+  function applyDescriptionSuggestion(input, { focusQty = false } = {}) {
+    editedDescriptionInputs.delete(input);
+    const key = normalizeTextValue(input.value).toLowerCase();
+    const suggestion = descriptionSuggestions.get(key);
+    if (!suggestion) return;
+    const row = input.closest(".survey-row");
+    const unit = row?.querySelector('[data-field="unit"]');
+    if (unit) unit.value = suggestion.unit;
+
+    // Datalist confirmation can fire change while the description is still focused.
+    if (focusQty && document.activeElement === input) row?.querySelector('[data-field="qty"]')?.focus();
   }
 
   function cableOptionsForPullType(rowOrType) {
@@ -685,12 +761,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     syncStateFromForm();
+    const newRowIndex = state[sectionKey].length;
     state[sectionKey].push(emptyRow(sectionConfig[sectionKey].columns));
     renderSection(sectionKey);
-    updateUnsavedProtection();
+    // Removing the focused input can sync the old rows during renderSection.
+    syncStateFromForm();
 
     if (focusNewRow) {
-      focusSectionRow(sectionKey, state[sectionKey].length - 1);
+      focusSectionRow(sectionKey, newRowIndex);
     }
   }
 
@@ -877,6 +955,7 @@ document.addEventListener("DOMContentLoaded", () => {
       savedSurveysCache = nextSurveys;
       renderSavedSurveys(nextSurveys);
       markSurveySaved(data);
+      rememberDescriptionSuggestions(data);
       requestPersistentStorage();
       setStatus(
         existingDraft
@@ -3433,10 +3512,23 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
+    if (event.target.hasAttribute("list")) editedDescriptionInputs.add(event.target);
     normalizeTextInputRealtime(event.target);
     syncStateFromForm();
   });
-  surveyForm.addEventListener("change", () => syncStateFromForm());
+  surveyForm.addEventListener("change", (event) => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.hasAttribute("list")) {
+      applyDescriptionSuggestion(input, { focusQty: true });
+    }
+    syncStateFromForm();
+  });
+  surveyForm.addEventListener("focusout", (event) => {
+    // WebKit can skip change after the real-time formatter assigns input.value.
+    if (!editedDescriptionInputs.has(event.target)) return;
+    applyDescriptionSuggestion(event.target);
+    syncStateFromForm();
+  });
 
   sectionConfig.pulls.target.addEventListener("change", (event) => {
     const target = event.target instanceof Element
@@ -3552,6 +3644,7 @@ document.addEventListener("DOMContentLoaded", () => {
         || event.metaKey
         || event.shiftKey
         || !isRowControl
+        || (target instanceof HTMLInputElement && target.list?.options.length)
         || !target.closest(".survey-row:not(.survey-row-header)")
       ) {
         return;
@@ -3704,6 +3797,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setTheme(nextTheme);
   });
 
+  renderDescriptionSuggestions();
   initializeForm();
   savedSurveysReady = initializeSavedSurveyStorage();
   initializeSurveyActionsDock();
@@ -3718,5 +3812,9 @@ document.addEventListener("DOMContentLoaded", () => {
     skipNextUnloadWarning = false;
     updateUnsavedProtection();
     scrollSurveyToTop({ smooth: false });
+  });
+
+  globalThis.addEventListener("storage", (event) => {
+    if (event.key === SURVEY_DESCRIPTION_SUGGESTIONS_KEY || event.key === null) renderDescriptionSuggestions();
   });
 });
