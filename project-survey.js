@@ -256,10 +256,18 @@ document.addEventListener("DOMContentLoaded", () => {
   function initializeSurveyActionsDock() {
     if (!surveyActions || !surveyActionsSlot || !("IntersectionObserver" in window)) return;
 
-    const observer = new IntersectionObserver(([entry]) => {
-      surveyActions.classList.toggle("is-docked", entry.isIntersecting);
-    }, { threshold: 0.01 });
+    const observer = new IntersectionObserver(syncSurveyActionsDock, { threshold: 0.01 });
     observer.observe(surveyActionsSlot);
+  }
+
+  function syncSurveyActionsDock() {
+    if (!surveyActions || !surveyActionsSlot || !("IntersectionObserver" in window)) return false;
+
+    // The slot can move again before an intersection entry is delivered.
+    const slot = surveyActionsSlot.getBoundingClientRect();
+    const docked = slot.top <= document.documentElement.clientHeight && slot.bottom >= 0;
+    surveyActions.classList.toggle("is-docked", docked);
+    return docked;
   }
 
   function renderSection(sectionKey) {
@@ -917,7 +925,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function addSectionRow(sectionKey, { focusNewRow = false } = {}) {
-    if (!sectionConfig[sectionKey]) {
+    const section = sectionConfig[sectionKey];
+    if (!section) {
       return;
     }
 
@@ -928,16 +937,48 @@ document.addEventListener("DOMContentLoaded", () => {
     // Removing the focused input can sync the old rows during renderSection.
     syncStateFromForm();
 
-    if (focusNewRow) {
-      focusSectionRow(sectionKey, newRowIndex);
-    }
+    const row = section.target.querySelector(
+      `.survey-row[data-row-index="${newRowIndex}"]`
+    );
+    if (!row) return;
+    if (focusNewRow) row.querySelector('input:not([type="hidden"]), select, button')?.focus();
+    requestAnimationFrame(() => revealSurveyRow(row));
   }
 
-  function focusSectionRow(sectionKey, rowIndex) {
-    const row = sectionConfig[sectionKey].target.querySelector(
-      `.survey-row[data-row-index="${rowIndex}"]`
-    );
-    row?.querySelector('input:not([type="hidden"]), select, button')?.focus();
+  function revealSurveyRow(row) {
+    if (!row.isConnected) return;
+
+    const docked = syncSurveyActionsDock();
+    if (!scrollSurveyRowIntoView(row, docked)) return;
+
+    requestAnimationFrame(() => {
+      if (!row.isConnected) return;
+      const dockedAfterScroll = syncSurveyActionsDock();
+      if (dockedAfterScroll !== docked) scrollSurveyRowIntoView(row, dockedAfterScroll);
+    });
+  }
+
+  function scrollSurveyRowIntoView(row, actionsDocked) {
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    let bottom = top + (viewport?.height ?? document.documentElement.clientHeight);
+    if (surveyActions && !actionsDocked) {
+      const actions = surveyActions.getBoundingClientRect();
+      if (actions.bottom > top) bottom = Math.min(bottom, actions.top);
+    }
+
+    const visibleHeight = bottom - top;
+    if (visibleHeight <= 0) return false;
+    const bounds = row.getBoundingClientRect();
+    if (bounds.top >= top && bounds.bottom <= bottom) return false;
+
+    const gap = Math.min(8, Math.max(0, visibleHeight - bounds.height));
+    const distance = bounds.height > visibleHeight || bounds.top < top
+      ? bounds.top - top - gap
+      : bounds.bottom - bottom + gap;
+    if (!distance) return false;
+    window.scrollBy({ top: distance, behavior: "auto" });
+    return true;
   }
 
   function collectFormData({ format = false } = {}) {
