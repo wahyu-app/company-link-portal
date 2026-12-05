@@ -827,8 +827,12 @@ document.addEventListener("DOMContentLoaded", () => {
       closeDescriptionSuggestions();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      if (isVisible && activeDescriptionOption) selectDescriptionOption(activeDescriptionOption);
-      else closeDescriptionSuggestions();
+      if (isVisible && activeDescriptionOption) {
+        selectDescriptionOption(activeDescriptionOption);
+        return;
+      }
+      if (editedDescriptionInputs.has(input)) applyDescriptionSuggestion(input);
+      addSectionRow(input.dataset.section, { focusNewRow: true });
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!isVisible) showDescriptionSuggestions(input);
