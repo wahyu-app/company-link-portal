@@ -86,6 +86,11 @@ document.addEventListener("DOMContentLoaded", () => {
     return [description.toLowerCase(), { description, unit }];
   }));
   const descriptionDatalist = document.getElementById("surveyItemDescriptions");
+  const descriptionSuggestionCollator = new Intl.Collator("id", {
+    sensitivity: "base",
+    numeric: true,
+    ignorePunctuation: true,
+  });
   let descriptionSuggestions = new Map();
   const editedDescriptionInputs = new WeakSet();
 
@@ -659,8 +664,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderDescriptionSuggestions(stored = readLocalDescriptionSuggestions()) {
     descriptionSuggestions = new Map([...descriptionCatalog, ...customDescriptionSuggestions(localDescriptionRows(stored))]);
+    const sortedSuggestions = Array.from(descriptionSuggestions.values()).sort((first, second) =>
+      descriptionSuggestionCollator.compare(first.description, second.description));
     const options = document.createDocumentFragment();
-    for (const { description } of descriptionSuggestions.values()) {
+    for (const { description } of sortedSuggestions) {
       options.append(new Option(description, description));
     }
     descriptionDatalist.replaceChildren(options);
