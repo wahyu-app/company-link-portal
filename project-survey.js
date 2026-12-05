@@ -85,7 +85,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const description = normalizeTextValue(name);
     return [description.toLowerCase(), { description, unit }];
   }));
-  const descriptionDatalist = document.getElementById("surveyItemDescriptions");
+  const descriptionListbox = document.getElementById("surveyItemDescriptions");
   const descriptionSuggestionCollator = new Intl.Collator("id", {
     sensitivity: "base",
     numeric: true,
@@ -93,6 +93,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   let descriptionSuggestions = new Map();
   const editedDescriptionInputs = new WeakSet();
+  let descriptionPopupInput = null;
+  let activeDescriptionOption = null;
+  let descriptionPositionFrame = 0;
 
   const defaultSurvey = {
     surveyDate: "",
@@ -122,11 +125,11 @@ document.addEventListener("DOMContentLoaded", () => {
     },
     activeDevices: {
       target: document.getElementById("activeDeviceRows"),
-      columns: itemColumns(descriptionDatalist.id),
+      columns: itemColumns(true),
     },
     materials: {
       target: document.getElementById("materialRows"),
-      columns: itemColumns(descriptionDatalist.id),
+      columns: itemColumns(true),
     },
     extras: {
       target: document.getElementById("extraRows"),
@@ -198,11 +201,11 @@ document.addEventListener("DOMContentLoaded", () => {
   let beforeUnloadAttached = false;
   let skipNextUnloadWarning = false;
 
-  function itemColumns(descriptionListId) {
+  function itemColumns(suggestDescriptions = false) {
     return [
-      { key: "description", label: "Deskripsi", input: "text", listId: descriptionListId },
+      { key: "description", label: "Deskripsi", input: "text", suggestDescriptions },
       { key: "qty", label: "Qty", input: "number" },
-      { key: "unit", label: "Satuan", input: "select", options: descriptionListId ? catalogUnitOptions : unitOptions },
+      { key: "unit", label: "Satuan", input: "select", options: suggestDescriptions ? catalogUnitOptions : unitOptions },
       { key: "note", label: "Catatan", input: "text" },
     ];
   }
@@ -261,6 +264,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderSection(sectionKey) {
     const config = sectionConfig[sectionKey];
+    if (config.target.contains(descriptionPopupInput)) closeDescriptionSuggestions();
     const rows = state[sectionKey].length ? state[sectionKey] : [emptyRow(config.columns)];
     const fragment = document.createDocumentFragment();
 
@@ -290,6 +294,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const label = document.createElement("label");
         label.className = "survey-row-field";
+        if (column.suggestDescriptions) label.classList.add("survey-description-field");
 
         const input = createRowControl(column, row);
         input.value = row[column.key] ?? "";
@@ -630,7 +635,14 @@ document.addEventListener("DOMContentLoaded", () => {
     input.type = column.input;
     input.inputMode = column.input === "number" ? "decimal" : "text";
     input.min = column.input === "number" ? "0" : "";
-    if (column.listId) input.setAttribute("list", column.listId);
+    if (column.suggestDescriptions) {
+      input.dataset.descriptionSuggestions = "";
+      input.autocomplete = "off";
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-autocomplete", "list");
+      input.setAttribute("aria-controls", descriptionListbox.id);
+      input.setAttribute("aria-expanded", "false");
+    }
 
     return input;
   }
@@ -662,15 +674,11 @@ document.addEventListener("DOMContentLoaded", () => {
     return suggestions;
   }
 
-  function renderDescriptionSuggestions(stored = readLocalDescriptionSuggestions()) {
-    descriptionSuggestions = new Map([...descriptionCatalog, ...customDescriptionSuggestions(localDescriptionRows(stored))]);
-    const sortedSuggestions = Array.from(descriptionSuggestions.values()).sort((first, second) =>
-      descriptionSuggestionCollator.compare(first.description, second.description));
-    const options = document.createDocumentFragment();
-    for (const { description } of sortedSuggestions) {
-      options.append(new Option(description, description));
-    }
-    descriptionDatalist.replaceChildren(options);
+  function refreshDescriptionSuggestions(stored = readLocalDescriptionSuggestions()) {
+    const suggestions = [...descriptionCatalog, ...customDescriptionSuggestions(localDescriptionRows(stored))];
+    descriptionSuggestions = new Map(suggestions.sort(([, first], [, second]) =>
+      descriptionSuggestionCollator.compare(first.description, second.description)));
+    if (descriptionPopupInput) showDescriptionSuggestions(descriptionPopupInput);
   }
 
   function rememberDescriptionSuggestions(data) {
@@ -682,24 +690,166 @@ document.addEventListener("DOMContentLoaded", () => {
       const serialized = JSON.stringify(next);
       if (serialized === JSON.stringify(stored)) return;
       localStorage.setItem(SURVEY_DESCRIPTION_SUGGESTIONS_KEY, serialized);
-      renderDescriptionSuggestions(next);
+      refreshDescriptionSuggestions(next);
     } catch (error) {
       // Suggestions are optional and must not make a successful draft save fail.
       console.warn("Survey description suggestions could not be saved", error);
     }
   }
 
-  function applyDescriptionSuggestion(input, { focusQty = false } = {}) {
+  function applyDescriptionSuggestion(input, suggestion = descriptionSuggestions.get(normalizeTextValue(input.value).toLowerCase())) {
     editedDescriptionInputs.delete(input);
-    const key = normalizeTextValue(input.value).toLowerCase();
-    const suggestion = descriptionSuggestions.get(key);
     if (!suggestion) return;
     const row = input.closest(".survey-row");
     const unit = row?.querySelector('[data-field="unit"]');
     if (unit) unit.value = suggestion.unit;
+    return row;
+  }
 
-    // Datalist confirmation can fire change while the description is still focused.
-    if (focusQty && document.activeElement === input) row?.querySelector('[data-field="qty"]')?.focus();
+  function hideDescriptionSuggestions() {
+    descriptionPopupInput.setAttribute("aria-expanded", "false");
+    descriptionPopupInput.removeAttribute("aria-activedescendant");
+    descriptionListbox.hidden = true;
+    activeDescriptionOption?.setAttribute("aria-selected", "false");
+    activeDescriptionOption = null;
+  }
+
+  function closeDescriptionSuggestions() {
+    if (!descriptionPopupInput) return;
+    hideDescriptionSuggestions();
+    descriptionPopupInput = null;
+  }
+
+  function showDescriptionSuggestions(input) {
+    const query = normalizeTextValue(input.value).toLowerCase();
+    // Keep decimal parts together in specs such as 3x2.5mm.
+    const tokens = query.match(/[\p{L}\p{M}\p{N}]+(?:\.\p{N}[\p{L}\p{M}\p{N}]*)*/gu) ?? [];
+    const options = document.createDocumentFragment();
+    for (const [key, { description }] of descriptionSuggestions) {
+      if (!tokens.every((token) => key.includes(token))) continue;
+      const option = document.createElement("div");
+      option.id = `${descriptionListbox.id}-option-${options.childElementCount}`;
+      option.className = "survey-description-option";
+      option.dataset.descriptionKey = key;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.textContent = description;
+      options.append(option);
+    }
+
+    if (descriptionPopupInput !== input) closeDescriptionSuggestions();
+    descriptionPopupInput = input;
+    if (!options.childElementCount) {
+      closeDescriptionSuggestions();
+      return;
+    }
+
+    activeDescriptionOption = null;
+    input.removeAttribute("aria-activedescendant");
+    descriptionListbox.replaceChildren(options);
+    positionDescriptionSuggestions();
+    descriptionListbox.scrollTop = 0;
+  }
+
+  function positionDescriptionSuggestions() {
+    const input = descriptionPopupInput;
+    if (!input) return;
+    if (!input.isConnected) {
+      closeDescriptionSuggestions();
+      return;
+    }
+
+    const field = input.getBoundingClientRect();
+    const table = input.closest(".survey-table-wrap").getBoundingClientRect();
+    // The keyboard and pinch zoom can shrink the visual viewport without resizing the page.
+    const viewport = window.visualViewport;
+    const viewportLeft = viewport?.offsetLeft ?? 0;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const left = Math.max(table.left, viewportLeft + 8);
+    const right = Math.min(table.right, viewportLeft + (viewport?.width ?? document.documentElement.clientWidth) - 8);
+    const top = viewportTop + 8;
+    const bottom = viewportTop + (viewport?.height ?? document.documentElement.clientHeight) - 8;
+    const gap = 6;
+    const minimumHeight = 54; // One option plus the panel's padding and border.
+    const spaceBelow = bottom - field.bottom - gap;
+    const spaceAbove = field.top - top - gap;
+    const openAbove = spaceBelow < 132 && spaceAbove > spaceBelow;
+    const availableHeight = openAbove ? spaceAbove : spaceBelow;
+
+    if (right <= left || field.right <= left || field.left >= right || field.bottom <= top
+      || field.top >= bottom || availableHeight < minimumHeight) {
+      hideDescriptionSuggestions();
+      return;
+    }
+
+    const width = Math.min(field.width, right - left);
+    // The panel shares the field's document scroll, including while the keyboard pans the screen.
+    const container = descriptionListbox.parentElement.getBoundingClientRect();
+    const popupLeft = Math.max(left, Math.min(field.left, right - width));
+    const popupTop = openAbove ? field.top - gap : field.bottom + gap;
+    descriptionListbox.style.left = `${popupLeft - container.left}px`;
+    descriptionListbox.style.top = `${popupTop - container.top}px`;
+    descriptionListbox.style.width = `${width}px`;
+    descriptionListbox.style.maxHeight = `${Math.min(280, availableHeight)}px`;
+    descriptionListbox.classList.toggle("is-above", openAbove);
+    descriptionListbox.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  function scheduleDescriptionPosition(event) {
+    if (!descriptionPopupInput || descriptionPositionFrame || event.target === descriptionListbox) return;
+    descriptionPositionFrame = requestAnimationFrame(() => {
+      descriptionPositionFrame = 0;
+      positionDescriptionSuggestions();
+    });
+  }
+
+  function selectDescriptionOption(option) {
+    const input = descriptionPopupInput;
+    const suggestion = descriptionSuggestions.get(option?.dataset.descriptionKey);
+    if (!input || descriptionListbox.hidden || !suggestion) return;
+
+    input.value = suggestion.description;
+    const row = applyDescriptionSuggestion(input, suggestion);
+    closeDescriptionSuggestions();
+    syncStateFromForm();
+    row?.querySelector('[data-field="qty"]')?.focus();
+  }
+
+  function handleDescriptionKey(event) {
+    const input = event.target;
+    const hasPopup = descriptionPopupInput === input;
+    const isVisible = hasPopup && !descriptionListbox.hidden;
+    if (event.key === "Tab") {
+      closeDescriptionSuggestions();
+    } else if (event.key === "Escape" && hasPopup) {
+      event.preventDefault();
+      closeDescriptionSuggestions();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (isVisible && activeDescriptionOption) selectDescriptionOption(activeDescriptionOption);
+      else closeDescriptionSuggestions();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!isVisible) showDescriptionSuggestions(input);
+      if (descriptionListbox.hidden) return;
+
+      const down = event.key === "ArrowDown";
+      const option = activeDescriptionOption
+        ? (down ? activeDescriptionOption.nextElementSibling : activeDescriptionOption.previousElementSibling)
+        : (down ? descriptionListbox.firstElementChild : descriptionListbox.lastElementChild);
+      if (!option) return;
+      activeDescriptionOption?.setAttribute("aria-selected", "false");
+      activeDescriptionOption = option;
+      option.setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", option.id);
+
+      const optionBottom = option.offsetTop + option.offsetHeight;
+      if (option.offsetTop < descriptionListbox.scrollTop) descriptionListbox.scrollTop = option.offsetTop;
+      else if (optionBottom > descriptionListbox.scrollTop + descriptionListbox.clientHeight) {
+        descriptionListbox.scrollTop = optionBottom - descriptionListbox.clientHeight;
+      }
+    }
   }
 
   function cableOptionsForPullType(rowOrType) {
@@ -3513,29 +3663,60 @@ document.addEventListener("DOMContentLoaded", () => {
     URL.revokeObjectURL(url);
   }
 
+  surveyForm.addEventListener("click", (event) => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.hasAttribute("data-description-suggestions")
+      && (input !== descriptionPopupInput || descriptionListbox.hidden)) {
+      showDescriptionSuggestions(input);
+    }
+  });
   surveyForm.addEventListener("input", (event) => {
-    if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text") {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== "text") {
       syncStateFromForm();
       return;
     }
 
-    if (event.target.hasAttribute("list")) editedDescriptionInputs.add(event.target);
-    normalizeTextInputRealtime(event.target);
-    syncStateFromForm();
-  });
-  surveyForm.addEventListener("change", (event) => {
-    const input = event.target;
-    if (input instanceof HTMLInputElement && input.hasAttribute("list")) {
-      applyDescriptionSuggestion(input, { focusQty: true });
+    const offersSuggestions = input.hasAttribute("data-description-suggestions");
+    if (offersSuggestions) {
+      editedDescriptionInputs.add(input);
+      if (event.isComposing) return;
     }
+    normalizeTextInputRealtime(input);
+    if (offersSuggestions && document.activeElement === input) showDescriptionSuggestions(input);
     syncStateFromForm();
   });
+  surveyForm.addEventListener("compositionend", (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.hasAttribute("data-description-suggestions")) return;
+    normalizeTextInputRealtime(input);
+    if (document.activeElement === input) showDescriptionSuggestions(input);
+    syncStateFromForm();
+  });
+  surveyForm.addEventListener("change", () => syncStateFromForm());
   surveyForm.addEventListener("focusout", (event) => {
-    // WebKit can skip change after the real-time formatter assigns input.value.
+    if (event.target === descriptionPopupInput) closeDescriptionSuggestions();
     if (!editedDescriptionInputs.has(event.target)) return;
     applyDescriptionSuggestion(event.target);
     syncStateFromForm();
   });
+
+  descriptionListbox.addEventListener("pointerdown", (event) => {
+    // Keep focus on the input while the user interacts with the list.
+    if (event.button === 0) event.preventDefault();
+  });
+  descriptionListbox.addEventListener("click", (event) => {
+    selectDescriptionOption(event.target.closest('[role="option"]'));
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (descriptionPopupInput && event.target !== descriptionPopupInput && !descriptionListbox.contains(event.target)) {
+      closeDescriptionSuggestions();
+    }
+  });
+  window.addEventListener("scroll", scheduleDescriptionPosition, { capture: true, passive: true });
+  window.addEventListener("resize", scheduleDescriptionPosition);
+  window.visualViewport?.addEventListener("scroll", scheduleDescriptionPosition);
+  window.visualViewport?.addEventListener("resize", scheduleDescriptionPosition);
 
   sectionConfig.pulls.target.addEventListener("change", (event) => {
     const target = event.target instanceof Element
@@ -3644,19 +3825,22 @@ document.addEventListener("DOMContentLoaded", () => {
       const isRowControl = target instanceof HTMLInputElement || target instanceof HTMLSelectElement;
 
       if (
-        event.key !== "Enter"
-        || event.isComposing
+        event.isComposing
         || event.altKey
         || event.ctrlKey
         || event.metaKey
         || event.shiftKey
         || !isRowControl
-        || (target instanceof HTMLInputElement && target.list?.options.length)
         || !target.closest(".survey-row:not(.survey-row-header)")
       ) {
         return;
       }
 
+      if (target.hasAttribute("data-description-suggestions")) {
+        handleDescriptionKey(event);
+        return;
+      }
+      if (event.key !== "Enter") return;
       event.preventDefault();
       addSectionRow(section.dataset.section, { focusNewRow: true });
     });
@@ -3804,7 +3988,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setTheme(nextTheme);
   });
 
-  renderDescriptionSuggestions();
+  refreshDescriptionSuggestions();
   initializeForm();
   savedSurveysReady = initializeSavedSurveyStorage();
   initializeSurveyActionsDock();
@@ -3816,12 +4000,13 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   globalThis.addEventListener("pageshow", () => {
+    closeDescriptionSuggestions();
     skipNextUnloadWarning = false;
     updateUnsavedProtection();
     scrollSurveyToTop({ smooth: false });
   });
 
   globalThis.addEventListener("storage", (event) => {
-    if (event.key === SURVEY_DESCRIPTION_SUGGESTIONS_KEY || event.key === null) renderDescriptionSuggestions();
+    if (event.key === SURVEY_DESCRIPTION_SUGGESTIONS_KEY || event.key === null) refreshDescriptionSuggestions();
   });
 });

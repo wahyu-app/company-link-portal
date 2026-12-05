@@ -180,6 +180,7 @@ select {
 }
 
 .survey-page .page-container {
+  position: relative;
   min-width: 0;
 }
 
@@ -1005,6 +1006,69 @@ body.survey-page {
 
 .survey-table-items .survey-row {
   grid-template-columns: 42px minmax(220px, 1fr) 120px 120px 140px 44px;
+}
+
+.survey-description-field {
+  position: relative;
+}
+
+.survey-description-field input {
+  padding-inline-end: 32px;
+}
+
+.survey-description-field::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 14px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: solid var(--text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.survey-description-listbox {
+  position: absolute;
+  z-index: 8100;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-soft);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.survey-description-listbox.is-above {
+  transform: translateY(-100%);
+}
+
+.survey-description-option {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: calc(var(--radius-sm) - 4px);
+  font-size: 1rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.survey-description-option[aria-selected="true"] {
+  background: var(--control-hover);
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+
+@media (hover: hover) {
+  .survey-description-option:hover {
+    background: var(--control-hover);
+  }
 }
 
 .survey-table-remarks .survey-row {
