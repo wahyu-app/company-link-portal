@@ -1,5 +1,6 @@
 const THEME_STORAGE_KEY = "linkPortalTheme";
 const SURVEY_STORAGE_KEY = "projectSurveyFormDraft";
+const LAST_USED_SURVEY_STORAGE_KEY = "projectSurveyLastUsedId";
 const SURVEY_DESCRIPTION_SUGGESTIONS_KEY = "projectSurveyDescriptionSuggestions";
 const SURVEY_DATABASE_NAME = "linkPortalProjectSurvey";
 const SURVEY_DATABASE_VERSION = 1;
@@ -1178,6 +1179,7 @@ document.addEventListener("DOMContentLoaded", () => {
       savedSurveysCache = nextSurveys;
       renderSavedSurveys(nextSurveys);
       markSurveySaved(data);
+      rememberLastUsedSurvey(draft.id);
       rememberDescriptionSuggestions(data);
       requestPersistentStorage();
       setStatus(
@@ -1267,6 +1269,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!await confirmUnsavedChanges()) return;
     state = createEmptySurvey();
     savedSurveySnapshot = "";
+    rememberLastUsedSurvey();
     initializeForm();
     closeSavedSurveyModal();
     scrollSurveyToTop();
@@ -1305,6 +1308,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       state = nextState;
       savedSurveySnapshot = "";
+      rememberLastUsedSurvey();
       initializeForm();
       closeSavedSurveyModal();
       scrollSurveyToTop();
@@ -1704,8 +1708,35 @@ document.addEventListener("DOMContentLoaded", () => {
       savedSurveyStorage = "localstorage";
     } finally {
       renderSavedSurveys(savedSurveysCache);
+      restoreLastUsedSurvey();
       surveyForm.dataset.storageReady = "true";
     }
+  }
+
+  function readLastUsedSurveyId() {
+    try {
+      return localStorage.getItem(LAST_USED_SURVEY_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  function rememberLastUsedSurvey(id) {
+    try {
+      if (id) localStorage.setItem(LAST_USED_SURVEY_STORAGE_KEY, id);
+      else localStorage.removeItem(LAST_USED_SURVEY_STORAGE_KEY);
+    } catch {
+      // The marker is optional and does not affect draft storage.
+    }
+  }
+
+  function restoreLastUsedSurvey() {
+    const id = readLastUsedSurveyId();
+    const draft = savedSurveysCache.find((item) => item.id === id);
+    // Storage can finish initializing after the user starts editing the form.
+    if (!draft || hasUnsavedChanges() || isImportingSurvey || surveyForm.querySelector("[data-photo-field][aria-busy]")) return;
+
+    applySavedSurvey(draft);
   }
 
   function requestPersistentStorage() {
@@ -1826,12 +1857,17 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    state = normalizeSurvey(draft.data);
-    initializeForm();
-    markSurveySaved(collectFormData());
+    applySavedSurvey(draft);
+    rememberLastUsedSurvey(draft.id);
     closeSavedSurveyModal();
     scrollSurveyToTop();
     setStatus(`${savedSurveyTitle(draft)} berhasil dimuat.`, "success");
+  }
+
+  function applySavedSurvey(draft) {
+    state = normalizeSurvey(draft.data);
+    initializeForm();
+    markSurveySaved(collectFormData());
   }
 
   async function deleteSavedSurvey(draftId) {
@@ -1847,6 +1883,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       savedSurveysCache = nextSurveys;
+      if (readLastUsedSurveyId() === draftId) rememberLastUsedSurvey();
       renderSavedSurveys(nextSurveys);
       setStatus("Draft survey berhasil dihapus.", "success");
     } catch {
