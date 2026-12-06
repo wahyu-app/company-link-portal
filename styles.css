@@ -1179,6 +1179,13 @@ body.survey-page {
   bottom: 10px;
 }
 
+.survey-photo-download {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 1;
+}
+
 .survey-photo-zoom:focus-visible {
   outline: 2px solid #f6f6f6;
   outline-offset: -4px;
@@ -1402,6 +1409,11 @@ html.survey-photo-viewer-open {
 .survey-photo-viewer-header h2 {
   margin: 0;
   font-size: 15px;
+}
+
+.survey-photo-viewer-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .survey-photo-viewer-position {

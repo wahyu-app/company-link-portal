@@ -166,6 +166,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const surveyPhotoViewer = document.getElementById("surveyPhotoViewer");
   const surveyPhotoViewerTitle = document.getElementById("surveyPhotoViewerTitle");
   const surveyPhotoViewerPosition = document.getElementById("surveyPhotoViewerPosition");
+  const surveyPhotoViewerDownload = document.getElementById("surveyPhotoViewerDownload");
   const surveyPhotoViewerClose = document.getElementById("surveyPhotoViewerClose");
   const surveyPhotoViewerImage = document.getElementById("surveyPhotoViewerImage");
   const surveyPhotoViewerCaption = document.getElementById("surveyPhotoViewerCaption");
@@ -376,6 +377,12 @@ document.addEventListener("DOMContentLoaded", () => {
         image.alt = photoLabel;
         preview.appendChild(image);
       }
+      preview.insertAdjacentHTML("beforeend", `
+        <button class="survey-photo-choice survey-photo-download" type="button" data-download-photo
+          aria-label="Unduh Foto" title="Unduh Foto">
+          <i class="bi bi-download" aria-hidden="true"></i>
+        </button>
+      `);
     } else {
       preview.innerHTML = '<i class="bi bi-image" aria-hidden="true"></i><span>Belum ada foto</span><small class="survey-photo-drop-hint">Tarik foto ke area ini atau pilih dari tombol di atas</small>';
     }
@@ -448,6 +455,20 @@ document.addEventListener("DOMContentLoaded", () => {
   function moveDocumentationPhoto(offset) {
     if (!surveyPhotoViewer.open || !photoViewerSession) return;
     showDocumentationPhoto(photoViewerSession, photoViewerSession.index + offset);
+  }
+
+  function downloadDocumentationPhoto(photo, rowIndex) {
+    if (!isDocumentationPhoto(photo)) return;
+
+    try {
+      const image = dataUrlToBlob(photo);
+      const extension = image.type === "image/png" ? "png" : "jpg";
+      const projectName = safeFileNamePart(document.getElementById("projectName").value, "Proyek");
+      const fileName = `Foto Dokumentasi - ${projectName} - ${Number(rowIndex) + 1}.${extension}`;
+      downloadBlob(image, fileName, surveyPhotoViewer.open ? surveyPhotoViewer : document.body);
+    } catch {
+      setStatus("Foto dokumentasi belum bisa diunduh.", "danger");
+    }
   }
 
   function resetDocumentationPhotoViewer() {
@@ -3696,13 +3717,13 @@ document.addEventListener("DOMContentLoaded", () => {
       .replace(/'/g, "&#39;");
   }
 
-  function downloadBlob(blob, fileName) {
+  function downloadBlob(blob, fileName, container = document.body) {
     const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
 
     link.href = url;
     link.download = fileName;
-    document.body.appendChild(link);
+    container.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
@@ -3794,10 +3815,21 @@ document.addEventListener("DOMContentLoaded", () => {
         ?.click();
       return;
     }
+    const downloadButton = target?.closest("[data-download-photo]");
+    if (downloadButton) {
+      const row = downloadButton.closest(".survey-row");
+      downloadDocumentationPhoto(row.querySelector('[data-field="photo"]').value, row.dataset.rowIndex);
+      return;
+    }
     const viewButton = target?.closest("[data-view-photo]");
     if (viewButton) openDocumentationPhotoViewer(viewButton);
   });
 
+  surveyPhotoViewerDownload.addEventListener("click", () => {
+    if (!photoViewerSession) return;
+    const { image, index, photoRows } = photoViewerSession;
+    downloadDocumentationPhoto(image.src, photoRows[index]);
+  });
   surveyPhotoViewerClose.addEventListener("click", () => surveyPhotoViewer.close());
   surveyPhotoViewer.addEventListener("close", resetDocumentationPhotoViewer);
   surveyPhotoViewerPrevious.addEventListener("click", () => moveDocumentationPhoto(-1));
