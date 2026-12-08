@@ -1,0 +1,29 @@
+{
+  "id": "/link-portal",
+  "name": "Link Portal",
+  "short_name": "Link Portal",
+  "lang": "id",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#101010",
+  "background_color": "#101010",
+  "icons": [
+    {
+      "src": "assets/images/link-portal-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/images/link-portal-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/images/link-portal-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

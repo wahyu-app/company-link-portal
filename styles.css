@@ -574,7 +574,7 @@ h1 {
 .footer {
   position: relative;
   margin-top: var(--stack-gap);
-  padding: 18px 16px;
+  padding: 18px 52px;
   text-align: center;
 }
 
@@ -596,19 +596,28 @@ body:not(.survey-page) .footer {
   margin-top: var(--home-panel-gap);
 }
 
-.theme-switch {
+.theme-switch,
+.pwa-offline-status {
   position: absolute;
   top: 50%;
-  right: 16px;
-  margin-top: 0;
-  display: inline-flex;
-  align-items: center;
   color: var(--text-soft);
   line-height: 1;
   transform: translateY(-50%);
 }
 
-.theme-switch-label {
+.theme-switch {
+  right: 16px;
+  margin-top: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pwa-offline-status {
+  left: 16px;
+}
+
+.theme-switch-label,
+.pwa-offline-label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -618,18 +627,21 @@ body:not(.survey-page) .footer {
   white-space: nowrap;
 }
 
-.theme-toggle {
-  appearance: none;
+.theme-toggle,
+.pwa-offline-badge:not([hidden]) {
   width: 28px;
   height: 28px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
   display: grid;
-  align-items: center;
   place-items: center;
   background: var(--surface-soft);
   color: var(--text-soft);
+}
+
+.theme-toggle {
+  appearance: none;
   cursor: pointer;
   transition:
     background-color 180ms ease,

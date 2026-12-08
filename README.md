@@ -13,7 +13,7 @@ Company Link Portal is a simple static web page designed to help internal users 
 - Search by link name or description
 - Dark/light mode interface
 - Bootstrap Icons integration
-- Favicon and mobile home screen icon support
+- Installable Link Portal with offline access to the portal and Project Survey
 - Social sharing preview metadata
 - Static HTML, CSS, and JavaScript with no build process required
 - Project Survey Submit sends generated Excel/PDF files as Gmail attachments with Google OAuth
@@ -30,6 +30,30 @@ Company Link Portal is a simple static web page designed to help internal users 
 ## Usage
 
 Open `index.html` directly in a browser, or deploy it to any static hosting service.
+
+### Install and use Link Portal offline
+
+Open the deployed HTTPS site while connected. On iPhone, use Safari's Share
+menu, choose **Add to Home Screen**, and enable **Open as Web App** if shown.
+In Chrome on Android or Chrome/Edge on desktop, use the browser's **Install app**
+option. The Link Portal icon opens Home, with Project Survey available from the
+link list. You can also use both pages from a normal browser tab.
+
+Open the installed app while connected and wait for the underlined check mark
+on the left side of the footer. Link search, survey editing, local drafts,
+documentation photos, Excel import/export, and PDF download then work offline.
+External links and Gmail Submit need an internet connection.
+
+On iPhone, existing Safari drafts stay in Safari. To move a survey with its
+photos, download its Excel file in Safari and open it in the installed app
+using **Load from Excel**, then **Save**. The existing 20 MB import limit applies.
+
+For local PWA testing, serve the files on `localhost` or `127.0.0.1`.
+Increment the cache version in `service-worker.js` whenever a file in its
+precache list changes, and deploy the worker and assets together. The update
+becomes active once all windows and tabs using the previous version are closed.
+
+### Configure Google Submit
 
 For the Project Survey submit workflow, serve the app over HTTP(S), create a
 Google Cloud OAuth client, enable Gmail API, then fill
@@ -63,7 +87,7 @@ browser-based setup does not use a client secret.
 
 Documentation photos accept JPG, PNG, HEIC, and HEIF files up to 20 MB. HEIC and
 HEIF photos are converted locally to JPEG when the browser cannot decode them
-natively. The fallback converter is vendored in `assets/vendor/heic2any/` and
+natively. The fallback converter is vendored in `assets/vendor/heic-to/` and
 loaded only when needed.
 
 ## Load a Survey from Excel

@@ -8,6 +8,7 @@ const SURVEY_DATABASE_STORE = "surveys";
 const GOOGLE_CLIENT_ID_STORAGE_KEY = "projectSurveyGoogleClientId";
 const GOOGLE_NOTIFY_TO_STORAGE_KEY = "projectSurveyGmailNotifyTo";
 const GOOGLE_SUBJECT_PREFIX_STORAGE_KEY = "projectSurveyGmailSubjectPrefix";
+const GOOGLE_IDENTITY_URL = "https://accounts.google.com/gsi/client";
 const GOOGLE_GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
 const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo";
 const GOOGLE_API_SCOPES = [
@@ -1205,6 +1206,11 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
+    if (!navigator.onLine) {
+      setStatus("Submit memerlukan koneksi internet.", "warning");
+      return;
+    }
+
     const data = syncStateFromForm({ format: true });
     if (!validateSurvey(data)) {
       return;
@@ -1218,6 +1224,14 @@ document.addEventListener("DOMContentLoaded", () => {
     isSubmittingSurvey = true;
 
     try {
+      if (!hasGoogleIdentity()) {
+        setStatus("Memuat login Google...", "info");
+        await loadGoogleIdentity();
+        // The OAuth popup must open from a user click.
+        setStatus("Login Google siap. Tekan Submit lagi.", "info");
+        return;
+      }
+
       setStatus("Login Google untuk submit...", "info");
       await submitSurveyToGoogle(data);
       setStatus("Submit berhasil. Excel/PDF terkirim via email.", "success");
@@ -1230,6 +1244,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function surveySubmitErrorMessage(error) {
+    if (!navigator.onLine) return "Submit memerlukan koneksi internet.";
+
     const message = String(error?.message || "");
 
     if (message.includes("Client ID")) {
@@ -3482,12 +3498,59 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  let googleIdentityPromise;
+
+  function hasGoogleIdentity() {
+    return typeof globalThis.google?.accounts?.oauth2?.initTokenClient === "function";
+  }
+
+  function loadGoogleIdentity() {
+    if (hasGoogleIdentity()) return Promise.resolve();
+    if (location.protocol === "file:") {
+      return Promise.reject(new Error("Google login requires the app to be served over HTTP or HTTPS."));
+    }
+    if (googleIdentityPromise) return googleIdentityPromise;
+
+    googleIdentityPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      function fail() {
+        clearTimeout(timeout);
+        script.remove();
+        reject(new Error("Google login library is not available."));
+      }
+      const timeout = setTimeout(fail, 15000);
+      script.src = GOOGLE_IDENTITY_URL;
+      script.onload = () => {
+        if (!hasGoogleIdentity()) {
+          fail();
+          return;
+        }
+        clearTimeout(timeout);
+        resolve();
+      };
+      script.onerror = fail;
+      document.head.append(script);
+    }).catch((error) => {
+      googleIdentityPromise = undefined;
+      throw error;
+    });
+    return googleIdentityPromise;
+  }
+
+  function prepareGoogleIdentity() {
+    if (navigator.onLine && location.protocol !== "file:") {
+      loadGoogleIdentity().catch(() => {
+        // Submit can retry if Google was temporarily unavailable.
+      });
+    }
+  }
+
   function googleAccessToken(config) {
     if (globalThis.location?.protocol === "file:") {
       throw new Error("Google login requires the app to be served over HTTP or HTTPS.");
     }
 
-    if (!globalThis.google?.accounts?.oauth2?.initTokenClient) {
+    if (!hasGoogleIdentity()) {
       throw new Error("Google login library is not available.");
     }
 
@@ -3984,6 +4047,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   saveSurveyButton.addEventListener("click", saveSurvey);
   document.getElementById("submitSurvey").addEventListener("click", submitSurvey);
+  window.addEventListener("online", prepareGoogleIdentity);
+  prepareGoogleIdentity();
   document.getElementById("loadSurvey").addEventListener("click", loadSurvey);
   document.getElementById("resetSurvey").addEventListener("click", resetSurvey);
   importSurveyExcelButton.addEventListener("click", () => surveyExcelFile.click());
