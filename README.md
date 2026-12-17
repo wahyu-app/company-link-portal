@@ -48,10 +48,13 @@ On iPhone, existing Safari drafts stay in Safari. To move a survey with its
 photos, download its Excel file in Safari and open it in the installed app
 using **Load from Excel**, then **Save**. The existing 20 MB import limit applies.
 
-For local PWA testing, serve the files on `localhost` or `127.0.0.1`.
-Increment the cache version in `service-worker.js` whenever a file in its
-precache list changes, and deploy the worker and assets together. The update
-becomes active once all windows and tabs using the previous version are closed.
+For local development, the Service Worker and PWA cache are disabled on
+`localhost`, `127.0.0.1`, and `::1`. Reloading after the local server stops then
+shows the server connection failure. Use the deployed HTTPS site for testing
+offline behavior. Increment the cache version in `service-worker.js` whenever
+a file in its precache list changes, and deploy the worker and assets together.
+The update becomes active once all windows and tabs using the previous version
+are closed.
 
 ### Configure Google Submit
 
@@ -120,6 +123,13 @@ Excel, or **Back to Home** replaces unsaved work. Choose **Save & Continue**,
 **Discard Changes**, or **Cancel**. Failed validation or browser storage writes
 stop the pending action. Imported Excel documents still require an explicit Save.
 Opening or searching Load Documents does not replace the current form.
+
+The Load Documents modal also provides **Backup** and **Restore** for all saved
+forms and documentation photos. Backup downloads a versioned JSON file locally.
+Restore validates the file, keeps unique local forms, and asks how to handle
+conflicts when Customer and Project match. **Merge** keeps the local conflict,
+while **Replace Conflicts** uses the backup version. Unsaved changes require
+confirmation before a restore is applied.
 
 Saved forms use browser IndexedDB so documentation photos are stored as binary
 data instead of filling the smaller Web Storage quota. Existing localStorage

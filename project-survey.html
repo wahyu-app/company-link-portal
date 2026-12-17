@@ -298,8 +298,45 @@
               <span>Load from Excel</span>
             </button>
             <input type="file" id="surveyExcelFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+            <button class="survey-list-action survey-database-action" type="button" id="backupSurveyDatabase"
+              title="Backup Database" aria-label="Backup Database">
+              <i class="bi bi-download" aria-hidden="true"></i>
+              <span>Backup Database</span>
+            </button>
+            <button class="survey-list-action survey-database-action" type="button" id="restoreSurveyDatabase"
+              title="Restore Database" aria-label="Restore Database">
+              <i class="bi bi-upload" aria-hidden="true"></i>
+              <span>Restore Database</span>
+            </button>
+            <input type="file" id="surveyBackupFile" accept=".json,application/json" hidden />
           </div>
           <div class="survey-saved-list" id="savedSurveyList"></div>
+        </section>
+      </div>
+
+      <div class="survey-modal restore-survey-modal" id="restoreSurveyModal" role="alertdialog" aria-modal="true"
+        aria-labelledby="restoreSurveyTitle" aria-describedby="restoreSurveyMessage" hidden>
+        <button class="survey-modal-backdrop" type="button" data-restore-choice="cancel" tabindex="-1"
+          aria-label="Cancel"></button>
+        <section class="survey-saved-panel survey-modal-panel restore-survey-panel">
+          <div class="survey-saved-header">
+            <h2 id="restoreSurveyTitle">Restore Database</h2>
+            <button class="survey-modal-close" type="button" data-restore-choice="cancel" aria-label="Cancel">
+              <i class="bi bi-x-lg" aria-hidden="true"></i>
+            </button>
+          </div>
+          <p id="restoreSurveyMessage"></p>
+          <div class="restore-survey-actions">
+            <button class="survey-list-action" type="button" data-restore-choice="cancel" id="restoreSurveyCancel">
+              <i class="bi bi-x-lg" aria-hidden="true"></i><span>Cancel</span>
+            </button>
+            <button class="survey-list-action" type="button" data-restore-choice="merge" id="restoreSurveyMerge">
+              <i class="bi bi-intersect" aria-hidden="true"></i><span>Merge</span>
+            </button>
+            <button class="survey-list-action survey-list-action-danger" type="button" data-restore-choice="replace" id="restoreSurveyReplace">
+              <i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Replace Conflicts</span>
+            </button>
+          </div>
         </section>
       </div>
 

@@ -5,6 +5,8 @@ const SURVEY_DESCRIPTION_SUGGESTIONS_KEY = "projectSurveyDescriptionSuggestions"
 const SURVEY_DATABASE_NAME = "linkPortalProjectSurvey";
 const SURVEY_DATABASE_VERSION = 1;
 const SURVEY_DATABASE_STORE = "surveys";
+const SURVEY_BACKUP_FORMAT = "project-survey-backup";
+const SURVEY_BACKUP_VERSION = 1;
 const GOOGLE_CLIENT_ID_STORAGE_KEY = "projectSurveyGoogleClientId";
 const GOOGLE_NOTIFY_TO_STORAGE_KEY = "projectSurveyGmailNotifyTo";
 const GOOGLE_SUBJECT_PREFIX_STORAGE_KEY = "projectSurveyGmailSubjectPrefix";
@@ -180,6 +182,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const savedSurveyList = document.getElementById("savedSurveyList");
   const importSurveyExcelButton = document.getElementById("importSurveyExcel");
   const surveyExcelFile = document.getElementById("surveyExcelFile");
+  const backupSurveyDatabaseButton = document.getElementById("backupSurveyDatabase");
+  const restoreSurveyDatabaseButton = document.getElementById("restoreSurveyDatabase");
+  const surveyBackupFile = document.getElementById("surveyBackupFile");
+  const restoreSurveyModal = document.getElementById("restoreSurveyModal");
+  const restoreSurveyMessage = document.getElementById("restoreSurveyMessage");
   const unsavedSurveyModal = document.getElementById("unsavedSurveyModal");
   const unsavedSurveyCancel = document.getElementById("unsavedSurveyCancel");
   const surveyHomeButton = document.querySelector(".survey-home-button");
@@ -197,10 +204,13 @@ document.addEventListener("DOMContentLoaded", () => {
   let isSavingSurvey = false;
   let isSubmittingSurvey = false;
   let isImportingSurvey = false;
+  let isBackingUpSurvey = false;
+  let isRestoringSurvey = false;
   let photoViewerSession = null;
   let photoViewerSwipeStart = null;
   let googleTokenClient;
   let pendingUnsavedChoice = null;
+  let pendingRestoreChoice = null;
   let beforeUnloadAttached = false;
   let skipNextUnloadWarning = false;
 
@@ -1337,6 +1347,267 @@ document.addEventListener("DOMContentLoaded", () => {
       importSurveyExcelButton.disabled = false;
       importSurveyExcelButton.removeAttribute("aria-busy");
     }
+  }
+
+  async function backupSurveyDatabase() {
+    if (isBackingUpSurvey || isRestoringSurvey) return;
+
+    isBackingUpSurvey = true;
+    backupSurveyDatabaseButton.disabled = true;
+    restoreSurveyDatabaseButton.disabled = true;
+    backupSurveyDatabaseButton.setAttribute("aria-busy", "true");
+
+    try {
+      await savedSurveysReady;
+      const backup = {
+        format: SURVEY_BACKUP_FORMAT,
+        version: SURVEY_BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        surveys: savedSurveysCache.map((draft) => ({
+          id: draft.id,
+          savedAt: draft.savedAt,
+          data: normalizeSurvey(draft.data),
+        })),
+      };
+      downloadBlob(
+        new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }),
+        buildSurveyBackupFileName()
+      );
+      setStatus("Backup database berhasil dibuat.", "success");
+    } catch {
+      setStatus("Backup database belum bisa dibuat.", "danger");
+    } finally {
+      isBackingUpSurvey = false;
+      backupSurveyDatabaseButton.disabled = false;
+      restoreSurveyDatabaseButton.disabled = false;
+      backupSurveyDatabaseButton.removeAttribute("aria-busy");
+    }
+  }
+
+  async function restoreSurveyDatabase() {
+    const file = surveyBackupFile.files?.[0];
+    if (!file || isRestoringSurvey || isBackingUpSurvey) return;
+
+    isRestoringSurvey = true;
+    backupSurveyDatabaseButton.disabled = true;
+    restoreSurveyDatabaseButton.disabled = true;
+    restoreSurveyDatabaseButton.setAttribute("aria-busy", "true");
+
+    try {
+      const backupSurveys = await readSurveyBackup(file);
+      if (!await confirmUnsavedChanges()) return;
+
+      const activeData = collectFormData({ format: true });
+      const activeFormClean = !hasUnsavedChanges(activeData);
+      const localKeys = new Set(
+        savedSurveysCache.map((draft) => savedSurveyKey(draft.data)).filter(Boolean)
+      );
+      const conflictCount = backupSurveys.filter((draft) => localKeys.has(savedSurveyKey(draft.data))).length;
+      const newCount = backupSurveys.length - conflictCount;
+      const summary = [
+        `${backupSurveys.length} saved form akan diproses.`,
+        `${newCount} form baru dan ${conflictCount} konflik ditemukan.`,
+        "Pilih Merge untuk mempertahankan data lokal pada konflik, atau Replace Conflicts untuk memakai data backup pada konflik.",
+      ].join("\n");
+      const restoreChoice = await chooseRestoreConflict(summary);
+
+      if (restoreChoice === "cancel") return;
+
+      const mergedSurveys = mergeRestoredSurveys(backupSurveys, restoreChoice === "replace");
+      await replaceSavedSurveyCollection(mergedSurveys);
+      savedSurveysCache = mergedSurveys;
+      renderSavedSurveys(mergedSurveys);
+
+      const activeKey = savedSurveyKey(activeData);
+      const restoredActiveSurvey = mergedSurveys.find((draft) => savedSurveyKey(draft.data) === activeKey);
+      if (restoredActiveSurvey && activeKey && activeFormClean) {
+        applySavedSurvey(restoredActiveSurvey);
+        rememberLastUsedSurvey(restoredActiveSurvey.id);
+      }
+
+      closeSavedSurveyModal();
+      setStatus(`Restore berhasil. ${newCount} form baru dan ${conflictCount} konflik diproses.`, "success");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Backup database belum bisa dipulihkan.", "danger");
+    } finally {
+      surveyBackupFile.value = "";
+      isRestoringSurvey = false;
+      backupSurveyDatabaseButton.disabled = false;
+      restoreSurveyDatabaseButton.disabled = false;
+      restoreSurveyDatabaseButton.removeAttribute("aria-busy");
+    }
+  }
+
+  function chooseRestoreConflict(summary) {
+    return new Promise((resolve) => {
+      const previousFocus = document.activeElement;
+      const background = Array.from(restoreSurveyModal.parentElement.children)
+        .filter((element) => element !== restoreSurveyModal && element !== surveyToast && !element.inert);
+      pendingRestoreChoice = { resolve, previousFocus, background };
+      background.forEach((element) => { element.inert = true; });
+      restoreSurveyMessage.textContent = summary;
+      restoreSurveyModal.hidden = false;
+      document.getElementById("restoreSurveyReplace").focus();
+    });
+  }
+
+  function finishRestoreChoice(choice) {
+    if (!pendingRestoreChoice) return;
+    const { resolve, previousFocus, background } = pendingRestoreChoice;
+    pendingRestoreChoice = null;
+    restoreSurveyModal.hidden = true;
+    background.forEach((element) => { element.inert = false; });
+
+    if (previousFocus?.isConnected && !previousFocus.disabled && !previousFocus.closest("[hidden]")) {
+      previousFocus.focus();
+    } else if (!savedSurveyModal.hidden) {
+      savedSurveyClose.focus();
+    } else {
+      saveSurveyButton.focus();
+    }
+    resolve(choice);
+  }
+
+  async function readSurveyBackup(file) {
+    let backup;
+
+    try {
+      backup = JSON.parse(await file.text());
+    } catch {
+      throw new Error("File backup bukan JSON yang valid.");
+    }
+
+    if (!backup || backup.format !== SURVEY_BACKUP_FORMAT || backup.version !== SURVEY_BACKUP_VERSION) {
+      throw new Error("Format backup Project Survey tidak didukung.");
+    }
+    if (!Array.isArray(backup.surveys)) {
+      throw new Error("Data saved form pada backup tidak valid.");
+    }
+
+    const surveys = backup.surveys.map((draft, index) => {
+      if (!draft || typeof draft !== "object" || !draft.data || typeof draft.data !== "object") {
+        throw new Error(`Saved form pada backup item ${index + 1} tidak valid.`);
+      }
+
+      validateBackupSurveyData(draft.data, index);
+      return {
+        id: typeof draft.id === "string" && draft.id.trim() ? draft.id.trim() : createDraftId(),
+        savedAt: typeof draft.savedAt === "string" ? draft.savedAt : "",
+        data: normalizeSurvey(draft.data),
+      };
+    });
+
+    return ensureUniqueSurveyIds(dedupeSavedSurveys(sortSavedSurveys(surveys)));
+  }
+
+  function validateBackupSurveyData(data, surveyIndex) {
+    const metadata = [
+      ["surveyDate", "Tanggal Survey"],
+      ["surveyorName", "Nama Surveyor"],
+      ["customerName", "Nama Customer"],
+      ["customerPic", "PIC Customer"],
+      ["projectName", "Nama Project"],
+    ];
+
+    metadata.forEach(([key, label]) => {
+      if (isBlankValue(data[key])) {
+        throw new Error(`Saved form backup item ${surveyIndex + 1}: ${label} wajib diisi.`);
+      }
+    });
+
+    Object.entries(sectionConfig).forEach(([sectionKey, config]) => {
+      const rows = data[sectionKey];
+      if (!Array.isArray(rows)) {
+        throw new Error(`Section ${config.title} pada backup item ${surveyIndex + 1} tidak valid.`);
+      }
+
+      rows.forEach((row, rowIndex) => {
+        if (!row || typeof row !== "object") {
+          throw new Error(`${config.title} baris ${rowIndex + 1} pada backup item ${surveyIndex + 1} tidak valid.`);
+        }
+
+        config.columns.forEach((column) => {
+          const value = row[column.key];
+          if (column.input === "photo" && !isBlankValue(value) && !isDocumentationPhoto(value)) {
+            throw new Error(`Foto ${config.title} baris ${rowIndex + 1} pada backup item ${surveyIndex + 1} tidak valid.`);
+          }
+          if (column.input === "number" && !isBlankValue(value)) {
+            const numericValue = Number(value);
+            if (!Number.isFinite(numericValue) || numericValue < 0) {
+              throw new Error(`Qty ${config.title} baris ${rowIndex + 1} pada backup item ${surveyIndex + 1} tidak valid.`);
+            }
+          }
+          if (column.input === "select" && !isBlankValue(value)) {
+            const options = column.optionsForRow ? column.optionsForRow(row) : column.options;
+            if (!options.some((option) => option.toLowerCase() === String(value).toLowerCase())) {
+              throw new Error(`${column.label} ${config.title} baris ${rowIndex + 1} pada backup item ${surveyIndex + 1} tidak valid.`);
+            }
+          }
+        });
+      });
+    });
+
+    const validationRules = [
+      ["pulls", ["type", "qty", "unit", "cable", "location"]],
+      ["activeDevices", ["description", "qty", "unit"]],
+      ["materials", ["description", "qty", "unit"]],
+      ["extras", ["description", "qty", "unit"]],
+      ["remarks", ["description"]],
+      ["documentation", ["photo", "description"]],
+    ];
+
+    validationRules.forEach(([sectionKey, requiredFields]) => {
+      data[sectionKey].forEach((row, rowIndex) => {
+        if (isEmptySurveyRow(sectionKey, row)) return;
+        requiredFields.forEach((fieldKey) => {
+          if (isBlankValue(row[fieldKey])) {
+            throw new Error(`${fieldLabel(sectionKey, fieldKey)} ${sectionConfig[sectionKey].title} baris ${rowIndex + 1} pada backup item ${surveyIndex + 1} wajib diisi.`);
+          }
+        });
+      });
+    });
+
+    if (!savedSurveyKey(data)) {
+      throw new Error(`Customer dan Project pada backup item ${surveyIndex + 1} wajib diisi.`);
+    }
+  }
+
+  function mergeRestoredSurveys(backupSurveys, replaceConflicts = false) {
+    const backupKeys = new Set(backupSurveys.map((draft) => savedSurveyKey(draft.data)));
+    const localKeys = new Set(savedSurveysCache.map((draft) => savedSurveyKey(draft.data)));
+    const localSurveys = replaceConflicts
+      ? savedSurveysCache.filter((draft) => !backupKeys.has(savedSurveyKey(draft.data)))
+      : savedSurveysCache;
+    const newBackupSurveys = replaceConflicts
+      ? backupSurveys
+      : backupSurveys.filter((draft) => !localKeys.has(savedSurveyKey(draft.data)));
+
+    return ensureUniqueSurveyIds(sortSavedSurveys([...localSurveys, ...newBackupSurveys]));
+  }
+
+  function ensureUniqueSurveyIds(surveys) {
+    const ids = new Set();
+
+    return surveys.map((draft) => {
+      let id = draft.id;
+      if (!id || ids.has(id)) id = createDraftId();
+      ids.add(id);
+      return id === draft.id ? draft : { ...draft, id };
+    });
+  }
+
+  async function replaceSavedSurveyCollection(savedSurveys) {
+    if (savedSurveyStorage === "indexeddb") {
+      await replaceIndexedDbSurveys(savedSurveys);
+      removeLegacySavedSurveys();
+      return;
+    }
+
+    writeLegacySavedSurveys(savedSurveys);
+  }
+
+  function buildSurveyBackupFileName() {
+    return `Project Survey Backup - ${new Date().toISOString().slice(0, 10)}.json`;
   }
 
   function scrollSurveyToTop({ smooth = true } = {}) {
@@ -4088,6 +4359,9 @@ document.addEventListener("DOMContentLoaded", () => {
     renderSavedSurveys(savedSurveysCache, savedSurveySearch.value);
   });
   savedSurveyClose.addEventListener("click", closeSavedSurveyModal);
+  backupSurveyDatabaseButton.addEventListener("click", backupSurveyDatabase);
+  restoreSurveyDatabaseButton.addEventListener("click", () => surveyBackupFile.click());
+  surveyBackupFile.addEventListener("change", restoreSurveyDatabase);
   savedSurveyModal.addEventListener("click", (event) => {
     const closeButton = event.target instanceof Element
       ? event.target.closest("[data-close-saved-modal]")
@@ -4097,6 +4371,12 @@ document.addEventListener("DOMContentLoaded", () => {
       closeSavedSurveyModal();
     }
   });
+  restoreSurveyModal.addEventListener("click", (event) => {
+    const button = event.target instanceof Element
+      ? event.target.closest("[data-restore-choice]")
+      : null;
+    if (button) finishRestoreChoice(button.dataset.restoreChoice);
+  });
   document.addEventListener("keydown", (event) => {
     if (!unsavedSurveyModal.hidden) {
       if (event.key === "Escape") {
@@ -4104,6 +4384,24 @@ document.addEventListener("DOMContentLoaded", () => {
         finishUnsavedChoice("cancel");
       } else if (event.key === "Tab") {
         const buttons = Array.from(unsavedSurveyModal.querySelectorAll('button:not([tabindex="-1"]):not([disabled])'));
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+    if (!restoreSurveyModal.hidden) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        finishRestoreChoice("cancel");
+      } else if (event.key === "Tab") {
+        const buttons = Array.from(restoreSurveyModal.querySelectorAll('button:not([tabindex="-1"]):not([disabled])'));
         const first = buttons[0];
         const last = buttons[buttons.length - 1];
         if (event.shiftKey && document.activeElement === first) {

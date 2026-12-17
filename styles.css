@@ -1546,6 +1546,34 @@ html.survey-photo-viewer-open {
   width: min(100%, 560px);
 }
 
+.restore-survey-modal {
+  z-index: 9200;
+}
+
+.restore-survey-panel {
+  width: min(100%, 560px);
+}
+
+.restore-survey-panel > p {
+  margin: 0 0 20px;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.restore-survey-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.restore-survey-actions .survey-list-action {
+  flex: 1 1 140px;
+  min-height: 42px;
+}
+
 .survey-unsaved-panel > p {
   margin: 0 0 20px;
   color: var(--text-muted);
@@ -1610,13 +1638,15 @@ html.survey-photo-viewer-open {
   margin-bottom: 0;
 }
 
-.survey-saved-tools .survey-import-action {
+.survey-saved-tools .survey-import-action,
+.survey-saved-tools .survey-database-action {
   flex: 0 0 auto;
   min-height: 42px;
   white-space: nowrap;
 }
 
-.survey-import-action:disabled {
+.survey-import-action:disabled,
+.survey-database-action:disabled {
   opacity: 0.55;
   cursor: wait;
 }
@@ -1816,6 +1846,22 @@ html.survey-photo-viewer-open {
     padding: 20px;
   }
 
+  .survey-saved-tools {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .survey-saved-tools .survey-saved-search {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .survey-saved-tools .survey-import-action,
+  .survey-saved-tools .survey-database-action {
+    width: 100%;
+  }
+
   .survey-saved-item {
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
@@ -1945,7 +1991,8 @@ html.survey-photo-viewer-open {
     border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-sm);
   }
 
-  .survey-saved-tools .survey-import-action {
+  .survey-saved-tools .survey-import-action,
+  .survey-saved-tools .survey-database-action {
     width: 100%;
   }
 

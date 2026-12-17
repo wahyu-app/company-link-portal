@@ -1,7 +1,7 @@
 const APP_SCOPE = new URL(self.registration.scope);
 const CACHE_PREFIX = `link-portal:${APP_SCOPE.pathname}:`;
 // Bump this version whenever a precached file changes.
-const CACHE_NAME = `${CACHE_PREFIX}8`;
+const CACHE_NAME = `${CACHE_PREFIX}9`;
 const PRECACHE_URLS = [
   "index.html",
   "project-survey.html",
